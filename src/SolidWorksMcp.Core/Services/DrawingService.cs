@@ -1588,7 +1588,8 @@ public sealed partial class DrawingService(SwSession session)
             {
                 int before = Count(t.View).CenterMarks;
                 Activate(drw, t);
-                bool ok = t.View.AutoInsertCenterMarks2((int)swAutoInsertCenterMarkTypes_e.swAutoInsertCenterMarkType_Hole, 0, true, true, true,
+                int mask = (int)(swAutoInsertCenterMarkTypes_e.swAutoInsertCenterMarkType_Hole | swAutoInsertCenterMarkTypes_e.swAutoInsertCenterMarkType_Slots);
+                bool ok = t.View.AutoInsertCenterMarks2(mask, 0, true, true, true,
                     0.0025, 0.0005, true, false, 0);
                 int after = Count(t.View).CenterMarks;
                 if (!ok && after == before) ctx.Warn($"AutoInsertCenterMarks2 returned false for '{t.Name}'.");
