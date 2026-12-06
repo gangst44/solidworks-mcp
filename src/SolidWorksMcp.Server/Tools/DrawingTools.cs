@@ -302,4 +302,18 @@ public sealed class DrawingTools(SwSession session)
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
         ResultJson.Serialize(await _svc.ViewMoveScaleAsync(view, centerMm, scale, doc, cancellationToken));
+
+    [McpServerTool(Name = "drw_dimension_edit", Title = "Move, label, or delete drawing dimension", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
+    [Description("Edits or deletes an existing display dimension in a drawing view: move its text to [x,y] sheet mm, set prefix/suffix " +
+                 "(e.g. prefix \"4x \", suffix \" TYP\"), or delete it (delete=true).")]
+    public async Task<string> DrwDimensionEdit(
+        [Description("View name (drw_info lists views).")] string view,
+        [Description("Dimension name, e.g. \"RD6@Drawing View3\" or \"RD6\".")] string dimension,
+        [Description("New dimension text position [x,y] sheet mm from lower-left corner.")] double[]? textAtMm = null,
+        [Description("Optional prefix text before the dimension value, e.g. \"4x \".")] string? prefix = null,
+        [Description("Optional suffix text after the dimension value, e.g. \" TYP\".")] string? suffix = null,
+        [Description("Delete the dimension when true.")] bool delete = false,
+        [Description(DocDesc)] string? doc = null,
+        CancellationToken cancellationToken = default) =>
+        ResultJson.Serialize(await _svc.DimensionEditAsync(view, dimension, textAtMm, prefix, suffix, delete, doc, cancellationToken));
 }

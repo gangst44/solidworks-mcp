@@ -288,6 +288,7 @@ public sealed partial class DrawingService(SwSession session)
             }
             var checks = new List<string>();
             var info = ApplySheet(ctx, drw, sheet, plan.Paper, plan.Num, plan.Den, plan.FirstAngle, format, checks);
+            d.ViewZoomtofit2();
             d.GraphicsRedraw2();
             return new DrwSheetResult { Doc = ctx.Title(d), Sheet = info, Checks = checks };
         }, RunOptions.Write(q.Doc), ct);
@@ -1071,7 +1072,12 @@ public sealed partial class DrawingService(SwSession session)
             }
             bool angular = k == "angular" || dim.GetType() == (int)swDimensionParamType_e.swDimensionParamTypeDoubleAngular;
             double v = dim.SystemValue;
-            if (expected is double e)
+            string? viewCfg = hit.View.ReferencedConfiguration;
+            string? activeCfg = model.ConfigurationManager?.ActiveConfiguration?.Name;
+            bool flatOrOtherCfg = hit.View.IsFlatPatternView() ||
+                                  (!string.IsNullOrEmpty(viewCfg) && !string.IsNullOrEmpty(activeCfg) &&
+                                   !string.Equals(viewCfg, activeCfg, StringComparison.OrdinalIgnoreCase));
+            if (expected is double e && !flatOrOtherCfg)
             {
                 bool ok = angular
                     ? Math.Abs(v - e) < 1e-5 || Math.Abs(v - (Math.PI - e)) < 1e-5
@@ -1085,6 +1091,10 @@ public sealed partial class DrawingService(SwSession session)
                         "Pass textAtMm next to the quantity you want (beside a length, inside an angle), or use kind horizontal / vertical.");
                 }
                 checks.Add($"value {Show(v, angular)} matches the geometry");
+            }
+            else if (flatOrOtherCfg)
+            {
+                checks.Add($"value {Show(v, angular)} (view configuration '{viewCfg}')");
             }
             int after = Count(hit.View).Dimensions;
             if (after == before + 1) checks.Add($"'{hit.Name}' has {after} dimension(s)");
@@ -1375,7 +1385,8 @@ public sealed partial class DrawingService(SwSession session)
         var at = Sheet2(atMm, "atMm");
         if (heightMm is double hm && (!double.IsFinite(hm) || hm < 0.5 || hm > 500))
             throw SwException.InvalidArgument($"heightMm must be between 0.5 and 500 (got {hm}).");
-        string apiText = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+        string normText = text.Replace("\\n", "\n");
+        string apiText = normText.Replace("\r\n", "\n").Replace("\n", "\r\n");
         return session.RunAsync("drw_note_add", ctx =>
         {
             var d = ctx.Doc;
@@ -1395,7 +1406,7 @@ public sealed partial class DrawingService(SwSession session)
             d.ClearSelection2(true);
 
             string got = (note.GetText() ?? "").Replace("\r\n", "\n");
-            string want = text.Replace("\r\n", "\n");
+            string want = normText.Replace("\r\n", "\n");
             if (got != want)
             {
                 // Property links ($PRP:...) and formatting tags read back evaluated; plain text must match exactly.

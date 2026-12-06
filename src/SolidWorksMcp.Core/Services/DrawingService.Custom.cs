@@ -1,8 +1,21 @@
 using SolidWorks.Interop.sldworks;
+using SolidWorks.Interop.swconst;
 using SolidWorksMcp.Core.Com;
 using SolidWorksMcp.Core.Model;
+using SolidWorksMcp.Core.Verify;
 
 namespace SolidWorksMcp.Core.Services;
+
+public sealed class DrwDimensionEditResult : ToolResult
+{
+    public required string View { get; init; }
+    public required string Dimension { get; init; }
+    public bool Deleted { get; init; }
+    public double[]? TextAtMm { get; init; }
+    public string? Prefix { get; init; }
+    public string? Suffix { get; init; }
+    public IReadOnlyList<string>? Checks { get; init; }
+}
 
 public sealed partial class DrawingService
 {
@@ -144,6 +157,120 @@ public sealed partial class DrawingService
             {
                 Doc = ctx.Title(d),
                 View = info,
+                Checks = checks,
+            };
+        }, RunOptions.Write(doc), ct);
+    }
+
+    // ================================================================== drw_dimension_edit
+
+    public Task<DrwDimensionEditResult> DimensionEditAsync(string? view, string? dimension, double[]? textAtMm, string? prefix,
+        string? suffix, bool delete, string? doc, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(view))
+            throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
+        if (string.IsNullOrWhiteSpace(dimension))
+            throw SwException.InvalidArgument("'dimension' must name a display dimension, e.g. \"RD6@Drawing View3\" or \"RD6\".");
+        if (!delete && textAtMm is null && prefix is null && suffix is null)
+            throw SwException.InvalidArgument("Provide at least one of 'textAtMm', 'prefix', 'suffix', or delete=true.");
+
+        double? txM = null, tyM = null;
+        if (textAtMm is not null)
+        {
+            if (textAtMm.Length != 2 || !double.IsFinite(textAtMm[0]) || !double.IsFinite(textAtMm[1]))
+                throw SwException.InvalidArgument("'textAtMm' must be [x, y] in sheet mm.");
+            txM = textAtMm[0] / 1000.0;
+            tyM = textAtMm[1] / 1000.0;
+        }
+
+        string wantDim = dimension.Trim();
+
+        return session.RunAsync("drw_dimension_edit", ctx =>
+        {
+            var d = ctx.Doc;
+            var drw = ctx.Drawing();
+            var hit = FindView(ctx, drw, view, nameof(view));
+
+            IDisplayDimension? match = null;
+            string matchedName = "";
+            var foundNames = new List<string>();
+            foreach (var an in hit.View.DrwAnnotations())
+            {
+                if (an.GetType() != (int)swAnnotationType_e.swDisplayDimension) continue;
+                if ((object?)an.GetSpecificAnnotation() is not IDisplayDimension dd) continue;
+                var dim = dd.GetDimension2(0);
+                if (dim is null) continue;
+                string fullName = dim.FullName ?? "";
+                string shortName = FeatureVerifier.ShortName(fullName);
+                string baseName = dim.Name ?? "";
+                foundNames.Add(shortName);
+                if (string.Equals(shortName, wantDim, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(fullName, wantDim, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(baseName, wantDim, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = dd;
+                    matchedName = shortName;
+                    break;
+                }
+            }
+
+            if (match is null)
+                throw new SwException(ErrorCodes.EntityNotFound,
+                    $"No display dimension named '{wantDim}' in '{hit.Name}'.",
+                    foundNames.Count == 0 ? $"'{hit.Name}' has no dimensions." : $"Dimensions in '{hit.Name}': {string.Join(", ", foundNames.Take(20))}.");
+
+            var checks = new List<string>();
+            if (delete)
+            {
+                bool gone = DeleteDimension(d, match);
+                if (!gone)
+                    throw new SwException(ErrorCodes.FeatureFailed, $"Could not delete dimension '{matchedName}' in '{hit.Name}'.");
+                d.EditRebuild3();
+                d.GraphicsRedraw2();
+                checks.Add($"deleted '{matchedName}'");
+                return new DrwDimensionEditResult
+                {
+                    Doc = ctx.Title(d),
+                    View = hit.Name,
+                    Dimension = matchedName,
+                    Deleted = true,
+                    Checks = checks,
+                };
+            }
+
+            if (prefix is not null)
+            {
+                match.SetText((int)swDimensionTextParts_e.swDimensionTextPrefix, prefix);
+                checks.Add($"prefix set to '{prefix}'");
+            }
+            if (suffix is not null)
+            {
+                match.SetText((int)swDimensionTextParts_e.swDimensionTextSuffix, suffix);
+                checks.Add($"suffix set to '{suffix}'");
+            }
+            double[]? posMm = null;
+            var ann = match.DrwAnnotation();
+            if (txM is double x && tyM is double y && ann is not null)
+            {
+                ann.SetPosition2(x, y, 0);
+                var p = ann.DrwPosition();
+                if (p.Length >= 2)
+                    posMm = [Math.Round(p[0] * 1000, 3), Math.Round(p[1] * 1000, 3)];
+                checks.Add($"moved text to [{Math.Round(x * 1000, 2)}, {Math.Round(y * 1000, 2)}] mm");
+            }
+
+            d.EditRebuild3();
+            d.GraphicsRedraw2();
+
+            return new DrwDimensionEditResult
+            {
+                Doc = ctx.Title(d),
+                View = hit.Name,
+                Dimension = matchedName,
+                Deleted = false,
+                TextAtMm = posMm,
+                Prefix = match.GetText((int)swDimensionTextParts_e.swDimensionTextPrefix),
+                Suffix = match.GetText((int)swDimensionTextParts_e.swDimensionTextSuffix),
                 Checks = checks,
             };
         }, RunOptions.Write(doc), ct);

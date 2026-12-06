@@ -988,6 +988,7 @@ public sealed class ExportService(SwSession session)
                     suspended = true;
                 }
                 catch (COMException) { /* nothing selected */ }
+                if (kind == ExportDocs.Drawing) d.ViewZoomtofit2();
                 d.GraphicsRedraw2();
             }
             object? data = null;
