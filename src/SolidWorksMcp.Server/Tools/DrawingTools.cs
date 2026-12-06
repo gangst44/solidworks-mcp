@@ -316,4 +316,25 @@ public sealed class DrawingTools(SwSession session)
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
         ResultJson.Serialize(await _svc.DimensionEditAsync(view, dimension, textAtMm, prefix, suffix, delete, doc, cancellationToken));
+
+    [McpServerTool(Name = "drw_note_list", Title = "List drawing notes and bend notes", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Lists all notes (including flat-pattern bend notes) in a drawing view or on the current sheet, returning each note's name, " +
+                 "text, [x,y] position in sheet mm, and isBendNote flag.")]
+    public async Task<string> DrwNoteList(
+        [Description("View name (drw_info lists views); omit to list notes on the current sheet itself.")] string? view = null,
+        [Description(DocDesc)] string? doc = null,
+        CancellationToken cancellationToken = default) =>
+        ResultJson.Serialize(await _svc.NoteListAsync(view, doc, cancellationToken));
+
+    [McpServerTool(Name = "drw_note_move", Title = "Move or delete drawing note / bend note", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
+    [Description("Moves an existing drawing note or flat-pattern bend note to [x,y] sheet mm (use drw_note_list to get note names), " +
+                 "or deletes it when delete=true.")]
+    public async Task<string> DrwNoteMove(
+        [Description("Note name from drw_note_list (e.g. \"DetailItem12\").")] string note,
+        [Description("New position [x,y] sheet mm from lower-left corner.")] double[]? atMm = null,
+        [Description("Delete the note when true.")] bool delete = false,
+        [Description("View name holding the note (e.g. \"Drawing View5\"); omit for sheet-level notes.")] string? view = null,
+        [Description(DocDesc)] string? doc = null,
+        CancellationToken cancellationToken = default) =>
+        ResultJson.Serialize(await _svc.NoteMoveAsync(note, atMm, delete, view, doc, cancellationToken));
 }

@@ -17,6 +17,24 @@ public sealed class DrwDimensionEditResult : ToolResult
     public IReadOnlyList<string>? Checks { get; init; }
 }
 
+public sealed record DrwNoteItem(string Name, string Text, double[]? AtMm, bool IsBendNote);
+
+public sealed class DrwNoteListResult : ToolResult
+{
+    public required string Scope { get; init; }
+    public required IReadOnlyList<DrwNoteItem> Notes { get; init; }
+}
+
+public sealed class DrwNoteMoveResult : ToolResult
+{
+    public required string Scope { get; init; }
+    public required string Note { get; init; }
+    public string? Text { get; init; }
+    public bool Deleted { get; init; }
+    public double[]? AtMm { get; init; }
+    public IReadOnlyList<string>? Checks { get; init; }
+}
+
 public sealed partial class DrawingService
 {
     // ================================================================== drw_predefined_populate
@@ -271,6 +289,130 @@ public sealed partial class DrawingService
                 TextAtMm = posMm,
                 Prefix = match.GetText((int)swDimensionTextParts_e.swDimensionTextPrefix),
                 Suffix = match.GetText((int)swDimensionTextParts_e.swDimensionTextSuffix),
+                Checks = checks,
+            };
+        }, RunOptions.Write(doc), ct);
+    }
+
+    // ================================================================== drw_note_list & drw_note_move
+
+    public Task<DrwNoteListResult> NoteListAsync(string? view, string? doc, CancellationToken ct = default) =>
+        session.RunAsync("drw_note_list", ctx =>
+        {
+            var d = ctx.Doc;
+            var drw = ctx.Drawing();
+            IView targetView;
+            string scope;
+            if (!string.IsNullOrWhiteSpace(view))
+            {
+                var hit = FindView(ctx, drw, view, nameof(view));
+                targetView = hit.View;
+                scope = hit.Name;
+            }
+            else
+            {
+                targetView = drw.DrwSheetView() ?? throw new SwException(ErrorCodes.Internal, "Could not read the current sheet view.");
+                scope = drw.DrwCurrentSheet()?.GetName() ?? "Sheet";
+            }
+
+            var items = new List<DrwNoteItem>();
+            foreach (var n in targetView.DrwNotes())
+            {
+                string name = n.GetName() ?? "";
+                string text = (n.GetText() ?? "").Replace("\r\n", "\n");
+                var pos = n.DrwAnnotation()?.DrwPosition();
+                double[]? atMm = pos is { Length: >= 2 } ? [Math.Round(pos[0] * 1000, 3), Math.Round(pos[1] * 1000, 3)] : null;
+                bool isBend = false;
+                try { isBend = n.IsBendLineNote; } catch { /* ignore */ }
+                items.Add(new DrwNoteItem(name, text, atMm, isBend));
+            }
+            return new DrwNoteListResult { Doc = ctx.Title(d), Scope = scope, Notes = items };
+        }, RunOptions.Read(doc), ct);
+
+    public Task<DrwNoteMoveResult> NoteMoveAsync(string? note, double[]? atMm, bool delete, string? view, string? doc, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+            throw SwException.InvalidArgument("'note' must name a drawing note (use drw_note_list to inspect names).");
+        if (!delete && atMm is null)
+            throw SwException.InvalidArgument("Provide 'atMm' ([x,y] sheet mm) or delete=true.");
+
+        double? xM = null, yM = null;
+        if (atMm is not null)
+        {
+            if (atMm.Length != 2 || !double.IsFinite(atMm[0]) || !double.IsFinite(atMm[1]))
+                throw SwException.InvalidArgument("'atMm' must be [x, y] in sheet mm.");
+            xM = atMm[0] / 1000.0;
+            yM = atMm[1] / 1000.0;
+        }
+
+        string want = note.Trim();
+        return session.RunAsync("drw_note_move", ctx =>
+        {
+            var d = ctx.Doc;
+            var drw = ctx.Drawing();
+            IView targetView;
+            string scope;
+            if (!string.IsNullOrWhiteSpace(view))
+            {
+                var hit = FindView(ctx, drw, view, nameof(view));
+                targetView = hit.View;
+                scope = hit.Name;
+            }
+            else
+            {
+                targetView = drw.DrwSheetView() ?? throw new SwException(ErrorCodes.Internal, "Could not read the current sheet view.");
+                scope = drw.DrwCurrentSheet()?.GetName() ?? "Sheet";
+            }
+
+            INote? match = null;
+            var names = new List<string>();
+            foreach (var n in targetView.DrwNotes())
+            {
+                string nm = n.GetName() ?? "";
+                names.Add(nm);
+                if (string.Equals(nm, want, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = n;
+                    break;
+                }
+            }
+            if (match is null)
+                throw new SwException(ErrorCodes.EntityNotFound,
+                    $"No note named '{want}' in '{scope}'.",
+                    names.Count == 0 ? $"'{scope}' has no notes." : $"Notes in '{scope}': {string.Join(", ", names.Take(20))}.");
+
+            var ann = match.DrwAnnotation() ?? throw new SwException(ErrorCodes.Internal, $"Note '{want}' has no annotation.");
+            string text = (match.GetText() ?? "").Replace("\r\n", "\n");
+            var checks = new List<string>();
+
+            if (delete)
+            {
+                d.ClearSelection2(true);
+                bool gone = ann.Select2(false, 0) && d.Extension.DeleteSelection2(0);
+                d.ClearSelection2(true);
+                if (!gone)
+                    throw new SwException(ErrorCodes.FeatureFailed, $"Could not delete note '{want}' in '{scope}'.");
+                d.GraphicsRedraw2();
+                checks.Add($"deleted '{want}'");
+                return new DrwNoteMoveResult { Doc = ctx.Title(d), Scope = scope, Note = want, Text = text, Deleted = true, Checks = checks };
+            }
+
+            bool moved = ann.SetPosition2(xM!.Value, yM!.Value, 0);
+            d.GraphicsRedraw2();
+            var pos = ann.DrwPosition();
+            double[]? posMm = pos is { Length: >= 2 } ? [Math.Round(pos[0] * 1000, 3), Math.Round(pos[1] * 1000, 3)] : null;
+            checks.Add(moved
+                ? $"moved '{want}' to [{Math.Round(xM.Value * 1000, 2)}, {Math.Round(yM.Value * 1000, 2)}] mm"
+                : $"SetPosition2 returned false for '{want}'");
+
+            return new DrwNoteMoveResult
+            {
+                Doc = ctx.Title(d),
+                Scope = scope,
+                Note = want,
+                Text = text,
+                Deleted = false,
+                AtMm = posMm,
                 Checks = checks,
             };
         }, RunOptions.Write(doc), ct);
