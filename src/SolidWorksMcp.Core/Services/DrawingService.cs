@@ -642,8 +642,13 @@ public sealed partial class DrawingService(SwSession session)
             "right" => "right",
             "up" or "above" or "top" => "up",
             "down" or "below" or "bottom" => "down",
-            _ => throw SwException.InvalidArgument($"Unknown direction '{direction}'.", "Use left, right, up or down (where the new view goes)."),
+            "iso" or "iso_br" or "isometric" => "iso_br",
+            "iso_tr" => "iso_tr",
+            "iso_tl" => "iso_tl",
+            "iso_bl" => "iso_bl",
+            _ => throw SwException.InvalidArgument($"Unknown direction '{direction}'.", "Use left, right, up, down, iso, iso_tr, iso_br, iso_tl or iso_bl."),
         };
+        bool isIso = side.StartsWith("iso_", StringComparison.Ordinal);
         return session.RunAsync("drw_view_projected", ctx =>
         {
             var d = ctx.Doc;
@@ -654,13 +659,28 @@ public sealed partial class DrawingService(SwSession session)
             var xf = hit.View.DrwModelToSheet();
             var outline = Outline(hit);
             var geo = GeometryBox(ctx, hit);
-            double depth = geo.W;
-            if (xf.Length >= 13 && ModelBox(ModelOf(hit)) is { } box)
-                depth = DrawingLayout.Extent(DrawingLayout.AxesOf(xf).Toward, (box[3] - box[0]) * 1000, (box[4] - box[1]) * 1000, (box[5] - box[2]) * 1000) * hit.View.ScaleDecimal;
-            var (w, h) = side is "left" or "right" ? (depth, geo.H) : (geo.W, depth);
-            // Aligned on that side of the parent, past any view already there (SOLIDWORKS takes the direction from the position).
-            var (x, y, free) = DrawingLayout.SideSpot(outline, side, w, h, Occupied(sheet), SheetArea(sheet));
-            if (!free) ctx.Warn($"No free space of {Math.Round(w)} x {Math.Round(h)} mm {SideWord(side)} '{hit.Name}'; the new view may overlap others or the border.");
+            double x, y;
+            if (isIso)
+            {
+                double dx = side is "iso_tr" or "iso_br" ? 1 : -1;
+                double dy = side is "iso_tr" or "iso_tl" ? 1 : -1;
+                double dist = Math.Max(outline.W, outline.H) + 30;
+                var area = SheetArea(sheet);
+                x = Math.Clamp(outline.Cx + dx * dist, area.X0 + 20, area.X1 - 20);
+                y = Math.Clamp(outline.Cy + dy * dist, area.Y0 + 20, area.Y1 - 20);
+            }
+            else
+            {
+                double depth = geo.W;
+                if (xf.Length >= 13 && ModelBox(ModelOf(hit)) is { } box)
+                    depth = DrawingLayout.Extent(DrawingLayout.AxesOf(xf).Toward, (box[3] - box[0]) * 1000, (box[4] - box[1]) * 1000, (box[5] - box[2]) * 1000) * hit.View.ScaleDecimal;
+                var (w, h) = side is "left" or "right" ? (depth, geo.H) : (geo.W, depth);
+                // Aligned on that side of the parent, past any view already there (SOLIDWORKS takes the direction from the position).
+                var (sx, sy, free) = DrawingLayout.SideSpot(outline, side, w, h, Occupied(sheet), SheetArea(sheet));
+                x = sx;
+                y = sy;
+                if (!free) ctx.Warn($"No free space of {Math.Round(w)} x {Math.Round(h)} mm {SideWord(side)} '{hit.Name}'; the new view may overlap others or the border.");
+            }
 
             d.ClearSelection2(true);
             SelectView(d, hit.Name);
@@ -675,29 +695,36 @@ public sealed partial class DrawingService(SwSession session)
                 var info = ViewInfo(ctx, nv, false);
                 if (nv.Type != (int)swDrawingViewTypes_e.swDrawingProjectedView)
                     throw new SwException(ErrorCodes.VerifyFailed, $"The new view '{info.Name}' is a {info.Type} view, not a projected one.");
-                var no = SheetRect.FromMeters(nv.DrwOutline());
-                bool onSide = no is SheetRect r && side switch
+                if (isIso)
                 {
-                    "right" => r.Cx > outline.X1,
-                    "left" => r.Cx < outline.X0,
-                    "up" => r.Cy > outline.Y1,
-                    _ => r.Cy < outline.Y0,
-                };
-                if (!onSide)
-                    throw new SwException(ErrorCodes.VerifyFailed, $"The new view '{info.Name}' is not {SideWord(side)} '{hit.Name}' (its outline is [{Fmt(no?.ToArray())}] mm).");
-                checks.Add($"projected view {SideWord(side)} '{hit.Name}'");
-                var nx = nv.DrwModelToSheet();
-                if (xf.Length >= 13 && nx.Length >= 13)
+                    checks.Add($"projected isometric view ({side}) derived from '{hit.Name}'");
+                }
+                else
                 {
-                    var pa = DrawingLayout.AxesOf(xf);
-                    var na = DrawingLayout.AxesOf(nx);
-                    var want = DrawingLayout.ProjectedToward(pa, side, firstAngle);
-                    if (Math.Abs(na.Toward.Dot(pa.Toward)) > DirTol)
-                        ctx.Warn($"'{info.Name}' does not look perpendicular to '{hit.Name}' (its model-to-sheet transform); check it.");
-                    else if (na.Toward.DistanceTo(want) < DirTol)
-                        checks.Add($"shows the {(info.Orientation ?? "expected")} side ({(firstAngle ? "first" : "third")}-angle projection)");
-                    else
-                        ctx.Warn($"'{info.Name}' looks from [{Dir(na.Toward)}], not [{Dir(want)}] as {(firstAngle ? "first" : "third")}-angle projection predicts.");
+                    var no = SheetRect.FromMeters(nv.DrwOutline());
+                    bool onSide = no is SheetRect r && side switch
+                    {
+                        "right" => r.Cx > outline.X1,
+                        "left" => r.Cx < outline.X0,
+                        "up" => r.Cy > outline.Y1,
+                        _ => r.Cy < outline.Y0,
+                    };
+                    if (!onSide)
+                        throw new SwException(ErrorCodes.VerifyFailed, $"The new view '{info.Name}' is not {SideWord(side)} '{hit.Name}' (its outline is [{Fmt(no?.ToArray())}] mm).");
+                    checks.Add($"projected view {SideWord(side)} '{hit.Name}'");
+                    var nx = nv.DrwModelToSheet();
+                    if (xf.Length >= 13 && nx.Length >= 13)
+                    {
+                        var pa = DrawingLayout.AxesOf(xf);
+                        var na = DrawingLayout.AxesOf(nx);
+                        var want = DrawingLayout.ProjectedToward(pa, side, firstAngle);
+                        if (Math.Abs(na.Toward.Dot(pa.Toward)) > DirTol)
+                            ctx.Warn($"'{info.Name}' does not look perpendicular to '{hit.Name}' (its model-to-sheet transform); check it.");
+                        else if (na.Toward.DistanceTo(want) < DirTol)
+                            checks.Add($"shows the {(info.Orientation ?? "expected")} side ({(firstAngle ? "first" : "third")}-angle projection)");
+                        else
+                            ctx.Warn($"'{info.Name}' looks from [{Dir(na.Toward)}], not [{Dir(want)}] as {(firstAngle ? "first" : "third")}-angle projection predicts.");
+                    }
                 }
                 MappingCheck(ctx, nv, info);
                 OverlapCheck(ctx, sheet, [nv], checks);

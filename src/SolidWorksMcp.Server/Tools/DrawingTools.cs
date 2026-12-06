@@ -120,12 +120,12 @@ public sealed class DrawingTools(SwSession session)
         Output.Json(_svc.ViewsStandardAsync(model, views, scale, doc, cancellationToken), progress, "drw_views_standard");
 
     [McpServerTool(Name = "drw_view_projected", Title = "Projected view", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Projected view of a parent view on one side of it (the sheet's first/third-angle projection decides what it shows). " +
-                 "Verified: a projected view on that side, looking perpendicular to the parent; otherwise removed.")]
+    [Description("Projected view of a parent view on one side of it (left/right/up/down), or a diagonal projected isometric view " +
+                 "(iso / iso_br / iso_tr / iso_tl / iso_bl) that inherits the parent view's upright orientation. Verified; otherwise removed.")]
     public Task<string> DrwViewProjected(
         IProgress<ProgressNotificationValue> progress,
         [Description(ParentDesc)] string parent,
-        [Description("left | right | up | down: where the new view goes.")] string direction,
+        [Description("left | right | up | down | iso | iso_br | iso_tr | iso_tl | iso_bl")] string direction,
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
         Output.Json(_svc.ProjectedAsync(parent, direction, doc, cancellationToken), progress, "drw_view_projected");

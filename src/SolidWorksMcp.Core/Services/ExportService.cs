@@ -791,6 +791,7 @@ public sealed class ExportService(SwSession session)
                 using var prefs = ctx.SystemPrefs();
                 if (f.Name == "step") SetStepAp(ctx, prefs, q.StepAp, settings);
                 else if (f.Name == "stl") SetStl(ctx, prefs, q, plan.Quality, settings);
+                else if (image && kind == ExportDocs.Drawing) SetDrawingImageDpi(prefs, settings);
                 ok = Save(ctx, d, full, f, kind, ref errors, ref warnings);
             }
             finally
@@ -962,6 +963,16 @@ public sealed class ExportService(SwSession session)
     /// SaveAs3 with the document active (images and PDFs render its window; the user's active document and selection are
     /// restored afterwards).
     /// </summary>
+    private static void SetDrawingImageDpi(PreferenceScope prefs, List<string> settings)
+    {
+        prefs.Integer((int)swUserPreferenceIntegerValue_e.swTiffScreenOrPrintCapture, 1)
+             .Integer((int)swUserPreferenceIntegerValue_e.swTiffPrintDPI, 200)
+             .Toggle((int)swUserPreferenceToggle_e.swTiffPrintUseSheetSize, true)
+             .Toggle((int)swUserPreferenceToggle_e.swTiffPrintScaleToFit, true)
+             .Toggle((int)swUserPreferenceToggle_e.swTiffPrintAllSheets, false);
+        settings.Add("print capture 200 DPI");
+    }
+
     private static bool Save(SwContext ctx, IModelDoc2 d, string full, ExportFormat f, ExportDocs kind, ref int errors, ref int warnings)
     {
         bool image = f.Name is "png" or "jpg";
