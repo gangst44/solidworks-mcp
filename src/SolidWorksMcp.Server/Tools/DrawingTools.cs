@@ -279,4 +279,27 @@ public sealed class DrawingTools(SwSession session)
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
         ResultJson.Serialize(await _svc.InfoAsync(doc, cancellationToken));
+
+    [McpServerTool(Name = "drw_predefined_populate", Title = "Populate predefined views", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Populates all predefined views on the current sheet (from a .drwdot template) with a saved .sldprt/.sldasm model via " +
+                 "InsertModelInPredefinedView, optionally setting the sheet scale. Rebuilds and returns every view's updated centerMm, boundsMm, " +
+                 "modelBoxMm and scale.")]
+    public Task<string> DrwPredefinedPopulate(
+        IProgress<ProgressNotificationValue> progress,
+        [Description("Saved .sldprt/.sldasm path, or an open saved document (handle or title).")] string model,
+        [Description("Optional sheet scale to apply, e.g. \"1:2\".")] string? scale = null,
+        [Description(DocDesc)] string? doc = null,
+        CancellationToken cancellationToken = default) =>
+        Output.Json(_svc.PredefinedPopulateAsync(model, scale, doc, cancellationToken), progress, "drw_predefined_populate");
+
+    [McpServerTool(Name = "drw_view_move_scale", Title = "Move or rescale drawing view", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Moves an existing drawing view to [x,y] sheet mm and/or changes its scale (e.g. \"1:2\", \"2:1\", or \"sheet\" to use " +
+                 "the sheet scale). Rebuilds and returns the view's updated centerMm, boundsMm, modelBoxMm and scale.")]
+    public async Task<string> DrwViewMoveScale(
+        [Description("View name (drw_info lists views).")] string view,
+        [Description("New view center [x,y] sheet mm from lower-left corner.")] double[]? centerMm = null,
+        [Description("New view scale, e.g. \"1:2\", or \"sheet\" to follow sheet scale.")] string? scale = null,
+        [Description(DocDesc)] string? doc = null,
+        CancellationToken cancellationToken = default) =>
+        ResultJson.Serialize(await _svc.ViewMoveScaleAsync(view, centerMm, scale, doc, cancellationToken));
 }
