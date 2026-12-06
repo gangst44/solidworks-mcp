@@ -10,6 +10,8 @@ public static class SystemPrefIds
     // ---- Toggles (swUserPreferenceToggle_e)
     /// <summary>10: "Input dimension value" — opens the modal Modify box on every new dimension.</summary>
     public const int InputDimValOnCreate = 10;
+    /// <summary>28: TIFF/PNG print capture scale to fit.</summary>
+    public const int TiffPrintScaleToFit = 28;
     /// <summary>69: STL output binary (true) / ASCII (false).</summary>
     public const int StlBinary = 69;
     /// <summary>70: show the STL info box on save (modal) — kept off during exports.</summary>
@@ -22,12 +24,20 @@ public static class SystemPrefIds
     public const int ImportAutoRunDiagnostics = 291;
     /// <summary>353: show the sheet-format dialog when adding a drawing sheet (modal).</summary>
     public const int DrawingShowSheetFormatDialog = 353;
+    /// <summary>405: TIFF/PNG print capture all sheets.</summary>
+    public const int TiffPrintAllSheets = 405;
+    /// <summary>406: TIFF/PNG print capture use sheet size.</summary>
+    public const int TiffPrintUseSheetSize = 406;
     /// <summary>690: run diagnostics on neutral-format imports (prompts).</summary>
     public const int ImportNeutralRunDiagnostics = 690;
     /// <summary>691: 3D Interconnect (changes what LoadFile4 produces for third-party formats).</summary>
     public const int Enable3DInterconnect = 691;
 
     // ---- Integers (swUserPreferenceIntegerValue_e)
+    /// <summary>6: TIFF/PNG capture type (0 = screen capture, 1 = print capture).</summary>
+    public const int TiffScreenOrPrintCapture = 6;
+    /// <summary>9: TIFF/PNG print capture DPI.</summary>
+    public const int TiffPrintDpi = 9;
     /// <summary>75: STEP application protocol (203, 214, 242).</summary>
     public const int StepAp = 75;
     /// <summary>78: STL quality (1 coarse, 2 fine, 3 custom).</summary>
@@ -50,14 +60,19 @@ public static class SystemPrefIds
     private static readonly HashSet<(PrefKind, int)> Allowed =
     [
         (PrefKind.Toggle, InputDimValOnCreate),
+        (PrefKind.Toggle, TiffPrintScaleToFit),
         (PrefKind.Toggle, StlBinary),
         (PrefKind.Toggle, StlShowInfoOnSave),
         (PrefKind.Toggle, StlComponentsIntoOneFile),
         (PrefKind.Toggle, ShowErrorsEveryRebuild),
         (PrefKind.Toggle, ImportAutoRunDiagnostics),
         (PrefKind.Toggle, DrawingShowSheetFormatDialog),
+        (PrefKind.Toggle, TiffPrintAllSheets),
+        (PrefKind.Toggle, TiffPrintUseSheetSize),
         (PrefKind.Toggle, ImportNeutralRunDiagnostics),
         (PrefKind.Toggle, Enable3DInterconnect),
+        (PrefKind.Integer, TiffScreenOrPrintCapture),
+        (PrefKind.Integer, TiffPrintDpi),
         (PrefKind.Integer, StepAp),
         (PrefKind.Integer, StlQuality),
         (PrefKind.Integer, ImportStlModelType),
