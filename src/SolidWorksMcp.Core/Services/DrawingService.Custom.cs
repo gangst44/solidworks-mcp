@@ -11,9 +11,11 @@ public sealed class DrwDimensionEditResult : ToolResult
     public required string View { get; init; }
     public required string Dimension { get; init; }
     public bool Deleted { get; init; }
+    public double? ValueMm { get; init; }
     public double[]? TextAtMm { get; init; }
     public string? Prefix { get; init; }
     public string? Suffix { get; init; }
+    public string? ArcCondition { get; init; }
     public IReadOnlyList<string>? Checks { get; init; }
 }
 
@@ -183,14 +185,28 @@ public sealed partial class DrawingService
     // ================================================================== drw_dimension_edit
 
     public Task<DrwDimensionEditResult> DimensionEditAsync(string? view, string? dimension, double[]? textAtMm, string? prefix,
-        string? suffix, bool delete, string? doc, CancellationToken ct = default)
+        string? suffix, string? arcCondition, bool delete, string? doc, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(view))
             throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
         if (string.IsNullOrWhiteSpace(dimension))
             throw SwException.InvalidArgument("'dimension' must name a display dimension, e.g. \"RD6@Drawing View3\" or \"RD6\".");
-        if (!delete && textAtMm is null && prefix is null && suffix is null)
-            throw SwException.InvalidArgument("Provide at least one of 'textAtMm', 'prefix', 'suffix', or delete=true.");
+        if (!delete && textAtMm is null && prefix is null && suffix is null && string.IsNullOrWhiteSpace(arcCondition))
+            throw SwException.InvalidArgument("Provide at least one of 'textAtMm', 'prefix', 'suffix', 'arcCondition', or delete=true.");
+
+        int? wantArcCond = null;
+        string? normArcCond = null;
+        if (!string.IsNullOrWhiteSpace(arcCondition))
+        {
+            normArcCond = arcCondition.Trim().ToLowerInvariant();
+            wantArcCond = normArcCond switch
+            {
+                "center" => (int)swArcEndCondition_e.swArcEndConditionCenter,
+                "min" => (int)swArcEndCondition_e.swArcEndConditionMin,
+                "max" => (int)swArcEndCondition_e.swArcEndConditionMax,
+                _ => throw SwException.InvalidArgument($"Unknown arcCondition '{arcCondition}'.", "Use center, min, or max."),
+            };
+        }
 
         double? txM = null, tyM = null;
         if (textAtMm is not null)
@@ -266,6 +282,12 @@ public sealed partial class DrawingService
                 match.SetText((int)swDimensionTextParts_e.swDimensionTextSuffix, suffix);
                 checks.Add($"suffix set to '{suffix}'");
             }
+            if (wantArcCond is int ac && match.GetDimension2(0) is IDimension editDim)
+            {
+                editDim.SetArcEndCondition(1, ac);
+                editDim.SetArcEndCondition(2, ac);
+                checks.Add($"arcCondition set to '{normArcCond}' (both ends)");
+            }
             double[]? posMm = null;
             var ann = match.DrwAnnotation();
             if (txM is double x && tyM is double y && ann is not null)
@@ -280,15 +302,18 @@ public sealed partial class DrawingService
             d.EditRebuild3();
             d.GraphicsRedraw2();
 
+            double? valMm = match.GetDimension2(0) is IDimension readDim ? Math.Round(readDim.SystemValue * 1000, 3) : null;
             return new DrwDimensionEditResult
             {
                 Doc = ctx.Title(d),
                 View = hit.Name,
                 Dimension = matchedName,
                 Deleted = false,
+                ValueMm = valMm,
                 TextAtMm = posMm,
                 Prefix = match.GetText((int)swDimensionTextParts_e.swDimensionTextPrefix),
                 Suffix = match.GetText((int)swDimensionTextParts_e.swDimensionTextSuffix),
+                ArcCondition = normArcCond,
                 Checks = checks,
             };
         }, RunOptions.Write(doc), ct);
