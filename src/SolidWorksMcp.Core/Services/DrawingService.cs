@@ -1368,29 +1368,62 @@ public sealed partial class DrawingService(SwSession session)
             return;
         }
         while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
-        string type = g.Kind == "point" ? "VERTEX" : "EDGE";
-        var at = g.Pick;
-        string other = "";
-        if (sm.GetSelectedObjectCount2(-1) == before &&
-            d.Extension.SelectByID2("", type, at.X, at.Y, 0, append, mark, null, 0) && sm.GetSelectedObjectCount2(-1) == before + 1)
+        if (r.Obj is ISketchSegment segObj && segObj.Select4(append, data) && sm.GetSelectedObjectCount2(-1) == before + 1)
         {
-            var sel = sm.DrwSelected(before + 1);
-            if (!part || DrawnAlike(sel, g, t))
-            {
-                checks.Add($"'{arg}' picked at its sheet position");
-                return;
-            }
-            other = sel switch
-            {
-                IEdge e => $" (the pick found another {Topology.Describe(e).Curve} edge there)",
-                IVertex => " (the pick found another vertex there)",
-                _ => $" (the pick found a {sel?.GetType().Name ?? "nothing"})",
-            };
-            sm.DeSelect2(before + 1, -1);
+            checks.Add($"'{arg}' selected in the view (ISketchSegment.Select4)");
+            return;
         }
+        while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
+        bool isSkSeg = r.Obj is ISketchSegment;
+        var at = g.Pick;
+        if (g.Kind == "line" && hit.View.DrwOutline() is { Length: >= 4 } vo)
+        {
+            var box = new SheetRect(Math.Min(vo[0], vo[2]), Math.Min(vo[1], vo[3]), Math.Max(vo[0], vo[2]), Math.Max(vo[1], vo[3]));
+            if (!box.Contains(at.X, at.Y) && ClipMid(g.P0, g.P1, box) is Vec3 cm)
+                at = cm;
+        }
+        string[] types = isSkSeg ? ["EXTSKETCHSEGMENT", "SKETCHSEGMENT", "EDGE"] : [g.Kind == "point" ? "VERTEX" : "EDGE"];
+        string other = "";
+        foreach (var type in types)
+        {
+            if (sm.GetSelectedObjectCount2(-1) == before &&
+                d.Extension.SelectByID2("", type, at.X, at.Y, 0, append, mark, null, 0) && sm.GetSelectedObjectCount2(-1) == before + 1)
+            {
+                var sel = sm.DrwSelected(before + 1);
+                if (!part || isSkSeg || DrawnAlike(sel, g, t))
+                {
+                    checks.Add($"'{arg}' picked at its sheet position ({type})");
+                    return;
+                }
+                other = sel switch
+                {
+                    IEdge e => $" (the pick found another {Topology.Describe(e).Curve} edge there)",
+                    IVertex => " (the pick found another vertex there)",
+                    _ => $" (the pick found a {sel?.GetType().Name ?? "nothing"})",
+                };
+                sm.DeSelect2(before + 1, -1);
+            }
+            while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
+        }
+        d.ClearSelection2(true);
         throw new SwException(ErrorCodes.EntityNotFound,
             $"'{arg}' ({r.Label}) could not be selected in '{hit.Name}' at sheet [{Fmt([at.X * 1000, at.Y * 1000])}] mm{other}.",
             "The edge may be hidden in this view (hidden lines can't be picked) or lie behind another edge; pick one that is visible in the view.");
+    }
+
+    /// <summary>Midpoint of segment (p0, p1) clipped to a sheet rectangle (m), or null when it misses the rectangle.</summary>
+    private static Vec3? ClipMid(Vec3 p0, Vec3 p1, SheetRect r)
+    {
+        double t0 = 0, t1 = 1, dx = p1.X - p0.X, dy = p1.Y - p0.Y;
+        foreach (var (p, q) in new[] { (-dx, p0.X - r.X0), (dx, r.X1 - p0.X), (-dy, p0.Y - r.Y0), (dy, r.Y1 - p0.Y) })
+        {
+            if (Math.Abs(p) < 1e-12) { if (q < 0) return null; continue; }
+            double t = q / p;
+            if (p < 0) t0 = Math.Max(t0, t); else t1 = Math.Min(t1, t);
+            if (t0 > t1) return null;
+        }
+        double tm = (t0 + t1) / 2;
+        return new Vec3(p0.X + dx * tm, p0.Y + dy * tm, 0);
     }
 
     /// <summary>True when a selected entity is drawn where the requested one is (same sheet points), e.g. a coincident edge behind it.</summary>
