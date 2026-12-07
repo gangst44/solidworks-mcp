@@ -256,6 +256,22 @@ public sealed partial class DrawingService
             checks.Add("a flat-pattern view of the part");
             int bendLines = Safe(() => v.GetBendLineCount(), -1);
             if (q.BendLines && bendLines >= 0) checks.Add($"{bendLines} bend line(s) shown");
+            if (!q.BendLines)
+            {
+                int stripped = 0;
+                d.ClearSelection2(true);
+                foreach (var an in v.DrwAnnotations())
+                {
+                    if (an.Select2(true, 0)) stripped++;
+                }
+                if (stripped > 0)
+                {
+                    d.Extension.DeleteSelection2(0);
+                    d.ClearSelection2(true);
+                    d.GraphicsRedraw2();
+                    checks.Add($"stripped {stripped} auto-inserted annotation(s) for clean DXF");
+                }
+            }
             CloseOwnPropertyManager(ctx, checks);
             var info = ViewInfo(ctx, v, false);
             var blank = VisibleExtentMm(v);
