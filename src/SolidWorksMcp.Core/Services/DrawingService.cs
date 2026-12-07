@@ -1243,44 +1243,32 @@ public sealed partial class DrawingService(SwSession session)
             Activate(drw, hit);
             try
             {
-                int before0 = Count(hit.View).Dimensions;
+                // Select origin (append=false) and all targets (append=true) in one selection set,
+                // then call AddOrdinateDimension ONCE so SOLIDWORKS builds the full chain without
+                // re-entering ordinate mode (which caused RPC_E_SERVERFAULT on a second call).
+                int before = Count(hit.View).Dimensions;
                 var (ox, oy) = PlaceFor(g0);
                 d.ClearSelection2(true);
                 SelectInView(ctx, d, hit, r0, g0, t, part, append: false, "origin", checks);
-                int rc0 = d.Extension.AddOrdinateDimension(dimType, ox, oy, 0);
-                int after0 = Count(hit.View).Dimensions;
-                if (after0 <= before0)
-                    throw new SwException(ErrorCodes.FeatureFailed,
-                        $"SOLIDWORKS created no {dir} ordinate origin on {r0.Label} in '{hit.Name}' (code {rc0}).",
-                        "Verify the origin is a valid edge, vertex, circle, or sketch segment visible in this view.");
-                checks.Add($"{dir} ordinate origin (0) placed at {Math.Round(lineCoordMm, 2)} mm");
-
                 for (int i = 0; i < rTargets.Count; i++)
                 {
                     var (rt, gt) = rTargets[i];
-                    var (tx, ty) = PlaceFor(gt);
-                    int before = Count(hit.View).Dimensions;
-                    d.ClearSelection2(true);
-                    SelectInView(ctx, d, hit, rt, gt, t, part, append: false, $"targets[{i}]", checks);
-                    int rc = d.Extension.AddOrdinateDimension(dimType, tx, ty, 0);
-                    int after = Count(hit.View).Dimensions;
-                    if (after <= before)
-                    {
-                        // Fallback: select origin + target together
-                        d.ClearSelection2(true);
-                        SelectInView(ctx, d, hit, r0, g0, t, part, append: false, "origin", checks);
-                        SelectInView(ctx, d, hit, rt, gt, t, part, append: true, $"targets[{i}]", checks);
-                        rc = d.Extension.AddOrdinateDimension(dimType, tx, ty, 0);
-                        after = Count(hit.View).Dimensions;
-                    }
-                    if (after <= before)
-                        ctx.Warn($"targets[{i}] ({rt.Label}) did not add an ordinate dimension (code {rc}).");
+                    SelectInView(ctx, d, hit, rt, gt, t, part, append: true, $"targets[{i}]", checks);
                 }
+                int rc = d.Extension.AddOrdinateDimension(dimType, ox, oy, 0);
+                int after = Count(hit.View).Dimensions;
+                if (after <= before)
+                    throw new SwException(ErrorCodes.FeatureFailed,
+                        $"SOLIDWORKS created no {dir} ordinate dimensions in '{hit.Name}' (code {rc}).",
+                        "Verify origin and targets are valid edges, vertices, circular edges, or sketch segments visible in this view.");
+                checks.Add($"{dir} ordinate chain placed at {Math.Round(lineCoordMm, 2)} mm (code {rc})");
             }
             finally
             {
                 d.SetPickMode();
                 d.ClearSelection2(true);
+                if (d.SketchManager.ActiveSketch is not null)
+                    d.SketchManager.InsertSketch(true);
             }
             d.EditRebuild3();
 
