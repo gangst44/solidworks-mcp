@@ -185,6 +185,20 @@ public sealed class DrawingTools(SwSession session)
         CancellationToken cancellationToken = default) =>
         ResultJson.Serialize(await _svc.DimensionAddAsync(view, a, b, kind, textAtMm, doc, cancellationToken));
 
+    [McpServerTool(Name = "drw_ordinate_add", Title = "Ordinate dimension chain", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Insert a horizontal or vertical ordinate dimension chain in a drawing view from a shared datum edge/vertex/sketch_segment (0) " +
+                 "to one or more target edges, vertices, circular hole centers, or flat-pattern bend lines. Much cleaner than stacked baseline dimensions " +
+                 "when 3+ features share the same datum edge.")]
+    public async Task<string> DrwOrdinateAdd(
+        [Description("View name (drw_info lists views).")] string view,
+        [Description("horizontal (X distances, placed at Y=lineCoordMm) | vertical (Y distances, placed at X=lineCoordMm)")] string direction,
+        [Description("Datum edge, vertex, or sketch_segment that becomes 0.")] EntityRef origin,
+        [Description("One or more target edges, vertices, circular hole edges, or sketch_segments to measure from origin.")] EntityRef[] targets,
+        [Description("Sheet coordinate (mm) for the aligned ordinate text: Y for horizontal ordinates, X for vertical ordinates.")] double lineCoordMm,
+        [Description(DocDesc)] string? doc = null,
+        CancellationToken cancellationToken = default) =>
+        ResultJson.Serialize(await _svc.OrdinateAddAsync(view, direction, origin, targets, lineCoordMm, doc, cancellationToken));
+
     [McpServerTool(Name = "drw_note_add", Title = "Drawing note", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Note / text on the sheet, or in a view (it then moves with the view), at [x,y] sheet mm; \\n starts a new line. " +
                  "Verified: text and position read back.")]

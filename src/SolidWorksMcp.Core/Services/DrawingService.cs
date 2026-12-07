@@ -128,6 +128,22 @@ public sealed class DrwDimensionResult : ToolResult
     public IReadOnlyList<ResolvedInfo>? Resolved { get; init; }
 }
 
+public sealed class DrwOrdinateItem
+{
+    public required string Dimension { get; init; }
+    public double ValueMm { get; init; }
+}
+
+public sealed class DrwOrdinateResult : ToolResult
+{
+    public required string View { get; init; }
+    public required string Direction { get; init; }
+    public double LineCoordMm { get; init; }
+    public int Added { get; init; }
+    public required IReadOnlyList<DrwOrdinateItem> Dimensions { get; init; }
+    public IReadOnlyList<string>? Checks { get; init; }
+}
+
 public sealed class DrwNoteResult : ToolResult
 {
     public required string Note { get; init; }
@@ -1165,6 +1181,128 @@ public sealed partial class DrawingService(SwSession session)
                 TextAtMm = [Math.Round(tp.X, 3), Math.Round(tp.Y, 3)],
                 Checks = checks,
                 Resolved = resolved,
+            };
+        }, options, ct);
+    }
+
+    // ================================================================== drw_ordinate_add
+
+    public Task<DrwOrdinateResult> OrdinateAddAsync(string? view, string? direction, EntityRef? origin, EntityRef[]? targets, double lineCoordMm,
+        string? doc, CancellationToken ct = default)
+    {
+        string dir = DrawingLayout.Norm(direction) ?? "horizontal";
+        if (dir is not ("horizontal" or "vertical"))
+            throw SwException.InvalidArgument($"Unknown direction '{direction}'.", "Use horizontal or vertical.");
+        if (origin is null)
+            throw SwException.InvalidArgument("'origin' is required: the datum edge, vertex, or sketch_segment that becomes 0.");
+        if (targets is null || targets.Length == 0)
+            throw SwException.InvalidArgument("'targets' must contain at least one entity to dimension from 'origin'.");
+        if (!double.IsFinite(lineCoordMm))
+            throw SwException.InvalidArgument($"lineCoordMm must be finite (got {lineCoordMm}).");
+        bool horiz = dir == "horizontal";
+        var options = RunOptions.Write(doc) with { DialogRules = [DialogRules.ModifyDimension] };
+        return session.RunAsync("drw_ordinate_add", ctx =>
+        {
+            var d = ctx.Doc;
+            var drw = ctx.Drawing();
+            var hit = FindView(ctx, drw, view, "view");
+            var model = ModelOf(hit);
+            var xf = hit.View.DrwModelToSheet();
+            if (xf.Length < 13)
+                throw new SwException(ErrorCodes.NotSupported, $"View '{hit.Name}' gives no model-to-sheet transform, so model references can't be placed in it.");
+            var t = new Xform(xf);
+            bool part = model.GetType() == (int)swDocumentTypes_e.swDocPART;
+            var r0 = EntityResolver.Resolve(ctx, model, origin, "origin", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment);
+            var g0 = Seen(r0, t, part, "origin");
+            var rTargets = new List<(Resolved R, OnSheet G)>(targets.Length);
+            for (int i = 0; i < targets.Length; i++)
+            {
+                var rt = EntityResolver.Resolve(ctx, model, targets[i], $"targets[{i}]", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment);
+                var gt = Seen(rt, t, part, $"targets[{i}]");
+                rTargets.Add((rt, gt));
+            }
+
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var dd = hit.View.GetFirstDisplayDimension5(); dd is not null; dd = dd.GetNext5())
+            {
+                var dm = dd.GetDimension2(0);
+                if (dm is not null) existing.Add(FeatureVerifier.ShortName(dm.FullName));
+            }
+
+            var checks = new List<string>();
+            int dimType = horiz ? (int)swAddOrdinateDims_e.swHorizontalOrdinate : (int)swAddOrdinateDims_e.swVerticalOrdinate;
+            double lineM = Units.M(lineCoordMm);
+            (double X, double Y) PlaceFor(OnSheet g)
+            {
+                var pt = g.Center ?? g.Pick;
+                return horiz ? (pt.X, lineM) : (lineM, pt.Y);
+            }
+
+            using var prefs = ctx.SystemPrefs();
+            prefs.Toggle(SystemPrefIds.InputDimValOnCreate, false);
+            Activate(drw, hit);
+            try
+            {
+                int before0 = Count(hit.View).Dimensions;
+                var (ox, oy) = PlaceFor(g0);
+                d.ClearSelection2(true);
+                SelectInView(ctx, d, hit, r0, g0, t, part, append: false, "origin", checks);
+                int rc0 = d.Extension.AddOrdinateDimension(dimType, ox, oy, 0);
+                int after0 = Count(hit.View).Dimensions;
+                if (after0 <= before0)
+                    throw new SwException(ErrorCodes.FeatureFailed,
+                        $"SOLIDWORKS created no {dir} ordinate origin on {r0.Label} in '{hit.Name}' (code {rc0}).",
+                        "Verify the origin is a valid edge, vertex, circle, or sketch segment visible in this view.");
+                checks.Add($"{dir} ordinate origin (0) placed at {Math.Round(lineCoordMm, 2)} mm");
+
+                for (int i = 0; i < rTargets.Count; i++)
+                {
+                    var (rt, gt) = rTargets[i];
+                    var (tx, ty) = PlaceFor(gt);
+                    int before = Count(hit.View).Dimensions;
+                    d.ClearSelection2(true);
+                    SelectInView(ctx, d, hit, rt, gt, t, part, append: false, $"targets[{i}]", checks);
+                    int rc = d.Extension.AddOrdinateDimension(dimType, tx, ty, 0);
+                    int after = Count(hit.View).Dimensions;
+                    if (after <= before)
+                    {
+                        // Fallback: select origin + target together
+                        d.ClearSelection2(true);
+                        SelectInView(ctx, d, hit, r0, g0, t, part, append: false, "origin", checks);
+                        SelectInView(ctx, d, hit, rt, gt, t, part, append: true, $"targets[{i}]", checks);
+                        rc = d.Extension.AddOrdinateDimension(dimType, tx, ty, 0);
+                        after = Count(hit.View).Dimensions;
+                    }
+                    if (after <= before)
+                        ctx.Warn($"targets[{i}] ({rt.Label}) did not add an ordinate dimension (code {rc}).");
+                }
+            }
+            finally
+            {
+                d.SetPickMode();
+                d.ClearSelection2(true);
+            }
+            d.EditRebuild3();
+
+            var addedDims = new List<DrwOrdinateItem>();
+            for (var dd = hit.View.GetFirstDisplayDimension5(); dd is not null; dd = dd.GetNext5())
+            {
+                var dm = dd.GetDimension2(0);
+                if (dm is null) continue;
+                string shortName = FeatureVerifier.ShortName(dm.FullName);
+                if (existing.Contains(shortName)) continue;
+                addedDims.Add(new DrwOrdinateItem { Dimension = shortName, ValueMm = Math.Round(Units.Mm(dm.SystemValue), 3) });
+            }
+            checks.Add($"added {addedDims.Count} {dir} ordinate dimension(s) in '{hit.Name}'");
+            return new DrwOrdinateResult
+            {
+                Doc = ctx.Title(d),
+                View = hit.Name,
+                Direction = dir,
+                LineCoordMm = Math.Round(lineCoordMm, 3),
+                Added = addedDims.Count,
+                Dimensions = addedDims,
+                Checks = checks,
             };
         }, options, ct);
     }
