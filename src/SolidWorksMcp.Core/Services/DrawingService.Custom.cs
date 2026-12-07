@@ -110,12 +110,14 @@ public sealed partial class DrawingService
 
     // ================================================================== drw_view_move_scale
 
-    public Task<DrwViewResult> ViewMoveScaleAsync(string? view, double[]? centerMm, string? scale, string? doc, CancellationToken ct = default)
+    public Task<DrwViewResult> ViewMoveScaleAsync(string? view, double[]? centerMm, string? scale, double? angleDeg, string? doc, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(view))
             throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
-        if (centerMm is null && string.IsNullOrWhiteSpace(scale))
-            throw SwException.InvalidArgument("Provide at least one of 'centerMm' ([x,y] sheet mm) or 'scale' (e.g. \"1:2\" or \"sheet\").");
+        if (centerMm is null && string.IsNullOrWhiteSpace(scale) && angleDeg is null)
+            throw SwException.InvalidArgument("Provide at least one of 'centerMm' ([x,y] sheet mm), 'scale' (e.g. \"1:2\" or \"sheet\"), or 'angleDeg' (e.g. 90).");
+        if (angleDeg is double ad && !double.IsFinite(ad))
+            throw SwException.InvalidArgument("'angleDeg' must be a finite number in degrees.");
 
         double? xM = null, yM = null;
         if (centerMm is not null)
@@ -161,6 +163,12 @@ public sealed partial class DrawingService
                 double py = yM ?? (curPos.Length >= 2 ? curPos[1] : 0);
                 SetViewScale(v, s, px, py);
                 checks.Add($"scale set to {DrawingLayout.FormatScale(s)}");
+            }
+
+            if (angleDeg is double deg)
+            {
+                v.Angle = deg * Math.PI / 180.0;
+                checks.Add($"rotated to {Math.Round(deg, 2)} deg");
             }
 
             if (xM is double nx && yM is double ny)
