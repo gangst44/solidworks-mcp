@@ -321,7 +321,8 @@ public sealed class DrawingTools(SwSession session)
 
     [McpServerTool(Name = "drw_dimension_edit", Title = "Move, label, or delete drawing dimension", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Edits or deletes an existing display dimension in a drawing view: move its text to [x,y] sheet mm, set prefix/suffix " +
-                 "(e.g. prefix \"4x \", suffix \" TYP\"), set arcCondition (\"center\" | \"min\" | \"max\" for overall outer-edge slot lengths), or delete it (delete=true).")]
+                 "(e.g. prefix \"4x \", suffix \" TYP\"), set arcCondition (\"center\" | \"min\" | \"max\" for overall outer-edge slot lengths), " +
+                 "set arrowSide (\"inside\" | \"outside\" | \"smart\" | \"follow_doc\" to keep nested dimension arrows cleanly inside), or delete it (delete=true).")]
     public async Task<string> DrwDimensionEdit(
         [Description("View name (drw_info lists views).")] string view,
         [Description("Dimension name, e.g. \"RD6@Drawing View3\" or \"RD6\".")] string dimension,
@@ -329,10 +330,11 @@ public sealed class DrawingTools(SwSession session)
         [Description("Optional prefix text before the dimension value, e.g. \"4x \".")] string? prefix = null,
         [Description("Optional suffix text after the dimension value, e.g. \" TYP\".")] string? suffix = null,
         [Description("Optional arc end condition for arc-to-arc dimensions (e.g. slots): center | min | max (use \"max\" for overall outer-edge slot length).")] string? arcCondition = null,
+        [Description("Optional arrow placement: inside | outside | smart | follow_doc (use \"inside\" when external arrows collide with adjacent extension lines).")] string? arrowSide = null,
         [Description("Delete the dimension when true.")] bool delete = false,
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
-        ResultJson.Serialize(await _svc.DimensionEditAsync(view, dimension, textAtMm, prefix, suffix, arcCondition, delete, doc, cancellationToken));
+        ResultJson.Serialize(await _svc.DimensionEditAsync(view, dimension, textAtMm, prefix, suffix, arcCondition, arrowSide, delete, doc, cancellationToken));
 
     [McpServerTool(Name = "drw_note_list", Title = "List drawing notes and bend notes", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists all notes (including flat-pattern bend notes) in a drawing view or on the current sheet, returning each note's name, " +

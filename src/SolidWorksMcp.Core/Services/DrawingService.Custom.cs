@@ -207,14 +207,14 @@ public sealed partial class DrawingService
     // ================================================================== drw_dimension_edit
 
     public Task<DrwDimensionEditResult> DimensionEditAsync(string? view, string? dimension, double[]? textAtMm, string? prefix,
-        string? suffix, string? arcCondition, bool delete, string? doc, CancellationToken ct = default)
+        string? suffix, string? arcCondition, string? arrowSide, bool delete, string? doc, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(view))
             throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
         if (string.IsNullOrWhiteSpace(dimension))
             throw SwException.InvalidArgument("'dimension' must name a display dimension, e.g. \"RD6@Drawing View3\" or \"RD6\".");
-        if (!delete && textAtMm is null && prefix is null && suffix is null && string.IsNullOrWhiteSpace(arcCondition))
-            throw SwException.InvalidArgument("Provide at least one of 'textAtMm', 'prefix', 'suffix', 'arcCondition', or delete=true.");
+        if (!delete && textAtMm is null && prefix is null && suffix is null && string.IsNullOrWhiteSpace(arcCondition) && string.IsNullOrWhiteSpace(arrowSide))
+            throw SwException.InvalidArgument("Provide at least one of 'textAtMm', 'prefix', 'suffix', 'arcCondition', 'arrowSide', or delete=true.");
 
         int? wantArcCond = null;
         string? normArcCond = null;
@@ -227,6 +227,21 @@ public sealed partial class DrawingService
                 "min" => (int)swArcEndCondition_e.swArcEndConditionMin,
                 "max" => (int)swArcEndCondition_e.swArcEndConditionMax,
                 _ => throw SwException.InvalidArgument($"Unknown arcCondition '{arcCondition}'.", "Use center, min, or max."),
+            };
+        }
+
+        int? wantArrowSide = null;
+        string? normArrowSide = null;
+        if (!string.IsNullOrWhiteSpace(arrowSide))
+        {
+            normArrowSide = arrowSide.Trim().ToLowerInvariant();
+            wantArrowSide = normArrowSide switch
+            {
+                "inside" => (int)swDimensionArrowsSide_e.swDimArrowsInside,
+                "outside" => (int)swDimensionArrowsSide_e.swDimArrowsOutside,
+                "smart" => (int)swDimensionArrowsSide_e.swDimArrowsSmart,
+                "follow_doc" => (int)swDimensionArrowsSide_e.swDimArrowsFollowDoc,
+                _ => throw SwException.InvalidArgument($"Unknown arrowSide '{arrowSide}'.", "Use inside, outside, smart, or follow_doc."),
             };
         }
 
@@ -309,6 +324,11 @@ public sealed partial class DrawingService
                 editDim.SetArcEndCondition(1, ac);
                 editDim.SetArcEndCondition(2, ac);
                 checks.Add($"arcCondition set to '{normArcCond}' (both ends)");
+            }
+            if (wantArrowSide is int arrSide)
+            {
+                match.ArrowSide = arrSide;
+                checks.Add($"arrowSide set to '{normArrowSide}'");
             }
             double[]? posMm = null;
             var ann = match.DrwAnnotation();
