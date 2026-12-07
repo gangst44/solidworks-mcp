@@ -1089,10 +1089,10 @@ public sealed partial class DrawingService(SwSession session)
             var rb = b is null ? null : EntityResolver.Resolve(ctx, model, b, "b", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment, EntityKind.Face);
             Vec3? textSheet = text is { } tx ? new Vec3(Units.M(tx.X), Units.M(tx.Y), 0) : null;
             var ga = ra.Obj is IFace2 fa
-                ? SeenFaceSilhouette(ctx.App, hit, fa, t, ra.Pick is Vec3 paPick ? t.ApplyPoint(paPick) : textSheet, ra.Label, "a")
+                ? SeenFaceSilhouette(ctx.App, hit, fa, t, s, ra.Pick is Vec3 paPick ? t.ApplyPoint(paPick) : textSheet, ra.Label, "a")
                 : Seen(ra, t, part, "a");
             var gb = rb is null ? null : (rb.Obj is IFace2 fb
-                ? SeenFaceSilhouette(ctx.App, hit, fb, t, rb.Pick is Vec3 pbPick ? t.ApplyPoint(pbPick) : textSheet, rb.Label, "b")
+                ? SeenFaceSilhouette(ctx.App, hit, fb, t, s, rb.Pick is Vec3 pbPick ? t.ApplyPoint(pbPick) : textSheet, rb.Label, "b")
                 : Seen(rb, t, part, "b"));
             if (gb is not null && ga.Pick.DistanceTo(gb.Pick) < PosTol && ga.Kind == gb.Kind)
                 throw SwException.InvalidArgument("'a' and 'b' are drawn at the same place in this view.", "Pick two different edges or vertices.");
@@ -1382,30 +1382,20 @@ public sealed partial class DrawingService(SwSession session)
     private static Vec3 Flat(Vec3 p) => new(p.X, p.Y, 0);
 
     /// <summary>Resolves a revolved/cylindrical/conical model face to its closest visible 2D silhouette edge in the view.</summary>
-    private static OnSheet SeenFaceSilhouette(ISldWorks app, ViewHit hit, IFace2 face, Xform t, Vec3? preferSheet, string label, string arg)
+    private static OnSheet SeenFaceSilhouette(ISldWorks app, ViewHit hit, IFace2 face, Xform t, double scale, Vec3? preferSheet, string label, string arg)
     {
-        var raw = (object?)hit.View.GetVisibleEntities2(null, (int)swViewEntityType_e.swViewEntityType_SilhouetteEdge);
-        var items = raw as object[] ?? [];
         ISilhouetteEdge? bestSil = null;
         Vec3 bestP0 = default, bestP1 = default, bestMid = default;
         double bestDist = double.PositiveInfinity;
-        foreach (var item in items)
-        {
-            if (item is not ISilhouetteEdge sil) continue;
-            IFace2? sf;
-            try { sf = sil.GetFace(); }
-            catch (COMException) { continue; }
-            if (sf is null || app.IsSame(sf, face) != (int)swObjectEquality.swObjectSame) continue;
+        bool found = false;
 
-            var spArr = ComArgs.Doubles((object?)sil.GetStartPoint()?.ArrayData);
-            var epArr = ComArgs.Doubles((object?)sil.GetEndPoint()?.ArrayData);
-            if (spArr.Length < 3 || epArr.Length < 3) continue;
-            var p0 = t.ApplyPoint(new Vec3(spArr[0], spArr[1], spArr[2]));
-            var p1 = t.ApplyPoint(new Vec3(epArr[0], epArr[1], epArr[2]));
+        void Consider(Vec3 p0, Vec3 p1, ISilhouetteEdge? sil)
+        {
             var mid = new Vec3((p0.X + p1.X) / 2, (p0.Y + p1.Y) / 2, (p0.Z + p1.Z) / 2);
             double dist = preferSheet is Vec3 ps ? Flat(mid).DistanceTo(Flat(ps)) : 0;
-            if (bestSil is null || dist < bestDist)
+            if (!found || dist < bestDist)
             {
+                found = true;
                 bestSil = sil;
                 bestP0 = p0;
                 bestP1 = p1;
@@ -1413,11 +1403,78 @@ public sealed partial class DrawingService(SwSession session)
                 bestDist = dist;
             }
         }
-        if (bestSil is null)
+
+        // 1) Try view-level ISilhouetteEdge list
+        var raw = (object?)hit.View.GetVisibleEntities2(null, (int)swViewEntityType_e.swViewEntityType_SilhouetteEdge);
+        if (raw is object[] items)
+        {
+            foreach (var item in items)
+            {
+                if (item is not ISilhouetteEdge sil) continue;
+                IFace2? sf;
+                try { sf = sil.GetFace(); }
+                catch (COMException) { continue; }
+                if (sf is null || app.IsSame(sf, face) != (int)swObjectEquality.swObjectSame) continue;
+                var spArr = ComArgs.Doubles((object?)sil.GetStartPoint()?.ArrayData);
+                var epArr = ComArgs.Doubles((object?)sil.GetEndPoint()?.ArrayData);
+                if (spArr.Length < 3 || epArr.Length < 3) continue;
+                Consider(t.ApplyPoint(new Vec3(spArr[0], spArr[1], spArr[2])), t.ApplyPoint(new Vec3(epArr[0], epArr[1], epArr[2])), sil);
+            }
+        }
+
+        // 2) Try IFace2.GetSilhoutteEdgesVB along the view's viewing direction
+        if (!found && hit.View.DrwModelToSheet() is { Length: >= 13 } m2s && DrawingLayout.AxesOf(m2s) is { } axes)
+        {
+            try
+            {
+                var silEdges = face.GetSilhoutteEdgesVB(0, 0, 0, axes.Toward.X, axes.Toward.Y, axes.Toward.Z) as object[];
+                if (silEdges is not null)
+                {
+                    foreach (var se in silEdges)
+                    {
+                        if (se is not IEdge e) continue;
+                        var g = Topology.Describe(e);
+                        Consider(t.ApplyPoint(g.Start), t.ApplyPoint(g.End), null);
+                    }
+                }
+            }
+            catch (COMException) { }
+        }
+
+        // 3) Analytic fallback for revolved cones/cylinders: compute exact 2D silhouette lines from the face's 2 circular boundary edges
+        if (!found)
+        {
+            var circles = new List<(Vec3 Center, double Radius)>();
+            if (face.GetEdges() is object[] fEdges)
+            {
+                foreach (var fe in fEdges)
+                {
+                    if (fe is not IEdge e) continue;
+                    var g = Topology.Describe(e);
+                    if (g.Curve == "circle" && g.Center is Vec3 c && g.Radius is double r && r > 0)
+                        circles.Add((t.ApplyPoint(c), r * scale));
+                }
+            }
+            if (circles.Count >= 2)
+            {
+                var (c0, r0) = circles[0];
+                var (c1, r1) = circles[1];
+                var dAxis = Flat(new Vec3(c1.X - c0.X, c1.Y - c0.Y, 0));
+                if (dAxis.Length > 1e-7)
+                {
+                    var u = dAxis.Normalized();
+                    var perp = new Vec3(-u.Y, u.X, 0);
+                    Consider(new Vec3(c0.X + perp.X * r0, c0.Y + perp.Y * r0, 0), new Vec3(c1.X + perp.X * r1, c1.Y + perp.Y * r1, 0), null);
+                    Consider(new Vec3(c0.X - perp.X * r0, c0.Y - perp.Y * r0, 0), new Vec3(c1.X - perp.X * r1, c1.Y - perp.Y * r1, 0), null);
+                }
+            }
+        }
+
+        if (!found)
             throw SwException.InvalidArgument(
                 $"'{arg}' ({label}) has no visible silhouette edge in '{hit.Name}'.",
                 "Face references work for cylindrical/conical revolved faces seen from the side (e.g. turned chamfers or barb profiles); use an edge reference for planar faces.");
-        return new OnSheet("line", bestP0, bestP1, bestMid, null, null, false, label, bestSil);
+        return new OnSheet("silhouette", bestP0, bestP1, bestMid, null, null, false, label, bestSil);
     }
 
     /// <summary>Sheet length per model length of a model-to-sheet transform (rotation row length × scale), else the view scale.</summary>
@@ -1515,24 +1572,31 @@ public sealed partial class DrawingService(SwSession session)
         // pick first: a leader attaches where the entity was picked, not at its end point.
         var sm = d.Sel();
         int before = sm.GetSelectedObjectCount2(-1);
-        if (g.Silhouette is ISilhouetteEdge sil)
+        if (g.Kind == "silhouette" || g.Silhouette is not null)
         {
-            var silData = sm.CreateSelectData();
-            silData.View = (View)(object)hit.View;
-            silData.Mark = mark;
-            if (sil.Select2(append, silData) && sm.GetSelectedObjectCount2(-1) == before + 1)
+            if (g.Silhouette is ISilhouetteEdge sil)
             {
-                checks.Add($"'{arg}' selected silhouette edge (ISilhouetteEdge.Select2)");
-                return;
+                var silData = sm.CreateSelectData();
+                silData.View = (View)(object)hit.View;
+                silData.Mark = mark;
+                if (sil.Select2(append, silData) && sm.GetSelectedObjectCount2(-1) == before + 1)
+                {
+                    checks.Add($"'{arg}' selected silhouette edge (ISilhouetteEdge.Select2)");
+                    return;
+                }
+                while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
             }
-            while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
-            if (d.Extension.SelectByID2("", "SILHOUETTE", g.Mid.X, g.Mid.Y, 0, append, mark, null, 0) && sm.GetSelectedObjectCount2(-1) == before + 1)
+            foreach (var silType in new[] { "SILHOUETTE", "EDGE" })
             {
-                checks.Add($"'{arg}' picked silhouette edge at sheet midpoint");
-                return;
+                if (d.Extension.SelectByID2("", silType, g.Mid.X, g.Mid.Y, 0, append, mark, null, 0) && sm.GetSelectedObjectCount2(-1) == before + 1)
+                {
+                    checks.Add($"'{arg}' picked silhouette edge ({silType}) at [{Math.Round(g.Mid.X * 1000, 2)}, {Math.Round(g.Mid.Y * 1000, 2)}] mm");
+                    return;
+                }
+                while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
             }
-            while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
-            throw new SwException(ErrorCodes.FeatureFailed, $"Could not select the silhouette edge of '{arg}' ({r.Label}) in '{hit.Name}'.");
+            throw new SwException(ErrorCodes.FeatureFailed,
+                $"Could not select the silhouette edge of '{arg}' ({r.Label}) at [{Math.Round(g.Mid.X * 1000, 2)}, {Math.Round(g.Mid.Y * 1000, 2)}] mm in '{hit.Name}'.");
         }
         if (pickFirst && !append && before == 0)
         {
