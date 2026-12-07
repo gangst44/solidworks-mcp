@@ -1066,11 +1066,11 @@ public sealed partial class DrawingService(SwSession session)
         string k = DrawingLayout.Norm(kind) ?? "linear";
         if (k is "aligned" or "smart") k = "linear";
         if (k is "callout" or "hole") k = "hole_callout";
-        if (k is not ("linear" or "horizontal" or "vertical" or "radial" or "diameter" or "angular" or "hole_callout"))
-            throw SwException.InvalidArgument($"Unknown kind '{kind}'.", "Use linear, horizontal, vertical, radial, diameter, angular or hole_callout.");
+        if (k is not ("linear" or "horizontal" or "vertical" or "radial" or "diameter" or "angular" or "hole_callout" or "chamfer"))
+            throw SwException.InvalidArgument($"Unknown kind '{kind}'.", "Use linear, horizontal, vertical, radial, diameter, angular, hole_callout or chamfer.");
         if (a is null) throw SwException.InvalidArgument("'a' is required: an edge or vertex of the view's model, e.g. {type:'edge', at:[x,y,z]}.");
         if (k is "radial" or "diameter" or "hole_callout" && b is not null) throw SwException.InvalidArgument($"A {k} dimension takes one circular edge ('a' only).");
-        if (k == "angular" && b is null) throw SwException.InvalidArgument("An angular dimension needs two straight edges ('a' and 'b').");
+        if (k is "angular" or "chamfer" && b is null) throw SwException.InvalidArgument($"A {k} dimension needs two edges ('a' = chamfer/first edge, 'b' = reference/second edge).");
         (double X, double Y)? text = textAtMm is null ? null : Sheet2(textAtMm, "textAtMm");
         var options = RunOptions.Write(doc) with { DialogRules = [DialogRules.ModifyDimension] };
         return session.RunAsync("drw_dimension_add", ctx =>
@@ -1095,7 +1095,7 @@ public sealed partial class DrawingService(SwSession session)
                 throw SwException.InvalidArgument($"A {k} dimension needs a circular edge seen face-on; {ga.Label} is a {ga.Kind}{(ga.Kind == "circle" ? " seen edge-on" : "")} in '{hit.Name}'.");
             if (k == "angular" && !(ga.Kind == "line" && gb!.Kind == "line"))
                 throw SwException.InvalidArgument("An angular dimension needs two straight edges.");
-            double? expected = Expected(k == "hole_callout" ? "diameter" : k, ga, gb, s);
+            double? expected = k == "chamfer" ? null : Expected(k == "hole_callout" ? "diameter" : k, ga, gb, s);
             if (k == "angular" && expected is null)
                 throw SwException.InvalidArgument("The two edges are parallel in this view, so there is no angle between them.");
             var outline = Outline(hit);

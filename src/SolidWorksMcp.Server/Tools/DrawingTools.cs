@@ -179,7 +179,7 @@ public sealed class DrawingTools(SwSession session)
         [Description("View name (drw_info lists views).")] string view,
         [Description("Edge or vertex of the view's model.")] EntityRef a,
         [Description("Second edge or vertex (distance or angle).")] EntityRef? b = null,
-        [Description("linear | horizontal | vertical | radial | diameter | angular | hole_callout")] string kind = "linear",
+        [Description("linear | horizontal | vertical | radial | diameter | angular | hole_callout | chamfer (a=chamfer edge, b=reference edge)")] string kind = "linear",
         [Description("Dimension text [x,y] sheet mm; default: beside the view.")] double[]? textAtMm = null,
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>

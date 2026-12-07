@@ -119,6 +119,7 @@ internal static partial class SwExt
         "radial" => (object?)d.AddRadialDimension2(x, y, 0) as IDisplayDimension,
         "diameter" => (object?)d.AddDiameterDimension2(x, y, 0) as IDisplayDimension,
         "hole_callout" => (object?)((IDrawingDoc)d).AddHoleCallout2(x, y, 0) as IDisplayDimension,
+        "chamfer" => (object?)((IDrawingDoc)d).AddChamferDim(x, y, 0) as IDisplayDimension,
         _ => (object?)d.AddDimension2(x, y, 0) as IDisplayDimension,
     };
 
