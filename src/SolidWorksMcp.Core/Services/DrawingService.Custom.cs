@@ -154,10 +154,14 @@ public sealed partial class DrawingService
             if (delete)
             {
                 var beforeInfo = ViewInfo(ctx, v, false);
-                string note = DeleteViews(d, [hit.Name]);
+                d.ClearSelection2(true);
+                SelectView(d, hit.Name);
+                bool gone = d.Extension.DeleteSelection2((int)(swDeleteSelectionOptions_e.swDelete_Absorbed | swDeleteSelectionOptions_e.swDelete_Children));
+                d.ClearSelection2(true);
+                if (!gone) DeleteViews(d, [hit.Name]);
                 d.EditRebuild3();
                 d.GraphicsRedraw2();
-                checks.Add(string.IsNullOrEmpty(note) ? $"deleted view '{hit.Name}'" : note);
+                checks.Add($"deleted view '{hit.Name}' (with absorbed detail circles)");
                 return new DrwViewResult { Doc = ctx.Title(d), View = beforeInfo, Checks = checks };
             }
 

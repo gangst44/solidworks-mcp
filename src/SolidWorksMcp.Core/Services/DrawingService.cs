@@ -919,11 +919,19 @@ public sealed partial class DrawingService(SwSession session)
             {
                 Activate(drw, hit);
                 sm.AddToDB = true;
-                seg = DrawInView(ctx, d, hit, "detail circle", map =>
+                seg = DrawInView(ctx, d, hit, "detail circle", _ =>
                 {
-                    var cc = map.ApplyPoint(new Vec3(Units.M(c.X), Units.M(c.Y), 0));
-                    double rSketch = ps > 0 ? Units.M(radiusMm) / ps : Units.M(radiusMm);
-                    return sm.CreateCircleByRadius(cc.X, cc.Y, 0, rSketch);
+                    var vp = hit.View.DrwPosition();
+                    double vx = vp.Length >= 2 ? vp[0] : 0;
+                    double vy = vp.Length >= 2 ? vp[1] : 0;
+                    double sc = ps > 0 ? ps : 1.0;
+                    double ang = hit.View.Angle;
+                    double cos = Math.Cos(ang), sin = Math.Sin(ang);
+                    double dx = (Units.M(c.X) - vx) / sc;
+                    double dy = (Units.M(c.Y) - vy) / sc;
+                    double u = dx * cos + dy * sin;
+                    double v = -dx * sin + dy * cos;
+                    return sm.CreateCircleByRadius(u, v, 0, Units.M(radiusMm) / sc);
                 }, (Units.M(c.X + radiusMm), Units.M(c.Y)), checks);
                 sm.AddToDB = addToDb; // as for the section view
                 d.ClearSelection2(true);
