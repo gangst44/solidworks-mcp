@@ -922,8 +922,8 @@ public sealed partial class DrawingService(SwSession session)
                 seg = DrawInView(ctx, d, hit, "detail circle", map =>
                 {
                     var cc = map.ApplyPoint(new Vec3(Units.M(c.X), Units.M(c.Y), 0));
-                    var rim = map.ApplyPoint(new Vec3(Units.M(c.X + radiusMm), Units.M(c.Y), 0));
-                    return sm.CreateCircleByRadius(cc.X, cc.Y, 0, cc.DistanceTo(rim));
+                    double rSketch = ps > 0 ? Units.M(radiusMm) / ps : Units.M(radiusMm);
+                    return sm.CreateCircleByRadius(cc.X, cc.Y, 0, rSketch);
                 }, (Units.M(c.X + radiusMm), Units.M(c.Y)), checks);
                 sm.AddToDB = addToDb; // as for the section view
                 d.ClearSelection2(true);
@@ -1046,8 +1046,8 @@ public sealed partial class DrawingService(SwSession session)
             var t = new Xform(xf);
             double s = SheetScale(xf, hit.View.ScaleDecimal);
             bool part = model.GetType() == (int)swDocumentTypes_e.swDocPART;
-            var ra = EntityResolver.Resolve(ctx, model, a, "a", EntityKind.Edge, EntityKind.Vertex);
-            var rb = b is null ? null : EntityResolver.Resolve(ctx, model, b, "b", EntityKind.Edge, EntityKind.Vertex);
+            var ra = EntityResolver.Resolve(ctx, model, a, "a", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment);
+            var rb = b is null ? null : EntityResolver.Resolve(ctx, model, b, "b", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment);
             var ga = Seen(ra, t, part, "a");
             var gb = rb is null ? null : Seen(rb, t, part, "b");
             if (gb is not null && ga.Pick.DistanceTo(gb.Pick) < PosTol && ga.Kind == gb.Kind)
@@ -1203,8 +1203,26 @@ public sealed partial class DrawingService(SwSession session)
                 }
                 return new OnSheet("curve", p0, p1, m, null, null, false, r.Label);
             }
+            case ISketchLine sl:
+            {
+                var sp0 = sl.DrwStart();
+                var sp1 = sl.DrwEnd();
+                if (sp0 is not null && sp1 is not null)
+                {
+                    var sk = ((ISketchSegment)sl).GetSketch();
+                    var mt = (object?)sk?.ModelToSketchXform as IMathTransform;
+                    var invXf = mt is null ? null : (object?)mt.Inverse() as IMathTransform;
+                    var invArr = ComArgs.Doubles((object?)invXf?.ArrayData);
+                    var s2m = invArr.Length >= 13 ? new Xform(invArr) : Xform.Identity;
+                    var p0 = t.ApplyPoint(s2m.ApplyPoint(new Vec3(sp0.X, sp0.Y, sp0.Z)));
+                    var p1 = t.ApplyPoint(s2m.ApplyPoint(new Vec3(sp1.X, sp1.Y, sp1.Z)));
+                    var m = new Vec3((p0.X + p1.X) / 2, (p0.Y + p1.Y) / 2, (p0.Z + p1.Z) / 2);
+                    return new OnSheet("line", p0, p1, m, null, null, false, r.Label);
+                }
+                break;
+            }
         }
-        throw SwException.InvalidArgument($"'{arg}' resolved to {r.Label}; drawing dimensions take edges and vertices.");
+        throw SwException.InvalidArgument($"'{arg}' resolved to {r.Label}; drawing dimensions take edges, vertices, and sketch lines.");
     }
 
     private static Vec3 Flat(Vec3 p) => new(p.X, p.Y, 0);

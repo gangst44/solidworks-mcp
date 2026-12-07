@@ -110,12 +110,12 @@ public sealed partial class DrawingService
 
     // ================================================================== drw_view_move_scale
 
-    public Task<DrwViewResult> ViewMoveScaleAsync(string? view, double[]? centerMm, string? scale, double? angleDeg, string? doc, CancellationToken ct = default)
+    public Task<DrwViewResult> ViewMoveScaleAsync(string? view, double[]? centerMm, string? scale, double? angleDeg, bool delete, string? doc, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(view))
             throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
-        if (centerMm is null && string.IsNullOrWhiteSpace(scale) && angleDeg is null)
-            throw SwException.InvalidArgument("Provide at least one of 'centerMm' ([x,y] sheet mm), 'scale' (e.g. \"1:2\" or \"sheet\"), or 'angleDeg' (e.g. 90).");
+        if (!delete && centerMm is null && string.IsNullOrWhiteSpace(scale) && angleDeg is null)
+            throw SwException.InvalidArgument("Provide at least one of 'centerMm' ([x,y] sheet mm), 'scale' (e.g. \"1:2\" or \"sheet\"), 'angleDeg' (e.g. 90), or delete=true.");
         if (angleDeg is double ad && !double.IsFinite(ad))
             throw SwException.InvalidArgument("'angleDeg' must be a finite number in degrees.");
 
@@ -150,6 +150,16 @@ public sealed partial class DrawingService
             var hit = FindView(ctx, drw, view, nameof(view));
             var v = hit.View;
             var checks = new List<string>();
+
+            if (delete)
+            {
+                var beforeInfo = ViewInfo(ctx, v, false);
+                string note = DeleteViews(d, [hit.Name]);
+                d.EditRebuild3();
+                d.GraphicsRedraw2();
+                checks.Add(string.IsNullOrEmpty(note) ? $"deleted view '{hit.Name}'" : note);
+                return new DrwViewResult { Doc = ctx.Title(d), View = beforeInfo, Checks = checks };
+            }
 
             if (useSheetScale)
             {
