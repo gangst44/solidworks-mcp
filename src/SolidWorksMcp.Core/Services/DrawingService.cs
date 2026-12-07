@@ -784,11 +784,24 @@ public sealed partial class DrawingService(SwSession session)
             {
                 Activate(drw, hit);
                 sm.AddToDB = true; // no snapping to the model's edges
-                seg = DrawInView(ctx, d, hit, "cut line", map =>
+                seg = DrawInView(ctx, d, hit, "cut line", _ =>
                 {
-                    var a = map.ApplyPoint(new Vec3(Units.M(p0.X), Units.M(p0.Y), 0));
-                    var b = map.ApplyPoint(new Vec3(Units.M(p1.X), Units.M(p1.Y), 0));
-                    return sm.CreateLine(a.X, a.Y, 0, b.X, b.Y, 0);
+                    var vp = hit.View.DrwPosition();
+                    double vx = vp.Length >= 2 ? vp[0] : 0;
+                    double vy = vp.Length >= 2 ? vp[1] : 0;
+                    double ps = hit.View.ScaleDecimal;
+                    double sc = ps > 0 ? ps : 1.0;
+                    double ang = hit.View.Angle;
+                    double cos = Math.Cos(ang), sin = Math.Sin(ang);
+                    double dx0 = (Units.M(p0.X) - vx) / sc;
+                    double dy0 = (Units.M(p0.Y) - vy) / sc;
+                    double u0 = dx0 * cos + dy0 * sin;
+                    double v0 = -dx0 * sin + dy0 * cos;
+                    double dx1 = (Units.M(p1.X) - vx) / sc;
+                    double dy1 = (Units.M(p1.Y) - vy) / sc;
+                    double u1 = dx1 * cos + dy1 * sin;
+                    double v1 = -dx1 * sin + dy1 * cos;
+                    return sm.CreateLine(u0, v0, 0, u1, v1, 0);
                 }, (Units.M((p0.X + p1.X) / 2), Units.M((p0.Y + p1.Y) / 2)), checks);
                 // AddToDB back off before the line is selected and the view is made (as in the verified VBA recipe).
                 sm.AddToDB = addToDb;
@@ -800,6 +813,7 @@ public sealed partial class DrawingService(SwSession session)
             catch (Exception ex) when (seg is not null && !ComArgs.IsDisconnect(ex))
             {
                 DeleteSegment(d, seg);
+                if (sm.ActiveSketch is not null) sm.InsertSketch(true);
                 throw;
             }
             finally
@@ -810,6 +824,7 @@ public sealed partial class DrawingService(SwSession session)
             if (sv is null)
             {
                 DeleteSegment(d, seg);
+                if (sm.ActiveSketch is not null) sm.InsertSketch(true);
                 bool asked = ctx.Op.HandledDialogs.Any(hd => ReferenceEquals(hd.Rule, DialogRules.PartialSectionNo));
                 throw new SwException(ErrorCodes.FeatureFailed,
                     $"SOLIDWORKS created no section view of '{hit.Name}'{(asked ? " (it asked whether to make a partial section; answered No)" : "")}.",
