@@ -1586,12 +1586,20 @@ public sealed partial class DrawingService(SwSession session)
                 }
                 while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
             }
-            foreach (var silType in new[] { "SILHOUETTE", "EDGE" })
+            foreach (var silType in new[] { "SILHOUETTE", "EDGE", "" })
             {
-                if (d.Extension.SelectByID2("", silType, g.Mid.X, g.Mid.Y, 0, append, mark, null, 0) && sm.GetSelectedObjectCount2(-1) == before + 1)
+                if (d.Extension.SelectByID2("", silType, g.Mid.X, g.Mid.Y, 0, append, mark, null, 0))
                 {
-                    checks.Add($"'{arg}' picked silhouette edge ({silType}) at [{Math.Round(g.Mid.X * 1000, 2)}, {Math.Round(g.Mid.Y * 1000, 2)}] mm");
-                    return;
+                    int n = sm.GetSelectedObjectCount2(-1);
+                    for (int i = n; i > before; i--)
+                    {
+                        if (sm.DrwSelected(i) is IView) sm.DeSelect2(i, -1);
+                    }
+                    if (sm.GetSelectedObjectCount2(-1) == before + 1)
+                    {
+                        checks.Add($"'{arg}' picked silhouette edge ({(silType == "" ? "ANY" : silType)}) at [{Math.Round(g.Mid.X * 1000, 2)}, {Math.Round(g.Mid.Y * 1000, 2)}] mm");
+                        return;
+                    }
                 }
                 while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
             }
