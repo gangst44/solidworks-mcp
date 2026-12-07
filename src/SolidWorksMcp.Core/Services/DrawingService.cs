@@ -1053,8 +1053,8 @@ public sealed partial class DrawingService(SwSession session)
 
     // ================================================================== drw_dimension_add
 
-    /// <summary>An entity of the view's model seen on the sheet (m): a point, a line, a circle or another curve.</summary>
-    private sealed record OnSheet(string Kind, Vec3 P0, Vec3 P1, Vec3 Mid, Vec3? Center, double? Radius, bool FaceOn, string Label)
+    /// <summary>An entity of the view's model seen on the sheet (m): a point, a line, a circle, a silhouette edge, or another curve.</summary>
+    private sealed record OnSheet(string Kind, Vec3 P0, Vec3 P1, Vec3 Mid, Vec3? Center, double? Radius, bool FaceOn, string Label, ISilhouetteEdge? Silhouette = null)
     {
         public Vec3 Pick => Kind == "point" ? P0 : Mid;
         public (double X, double Y) Dir2 => (P1.X - P0.X, P1.Y - P0.Y);
@@ -1085,10 +1085,15 @@ public sealed partial class DrawingService(SwSession session)
             var t = new Xform(xf);
             double s = SheetScale(xf, hit.View.ScaleDecimal);
             bool part = model.GetType() == (int)swDocumentTypes_e.swDocPART;
-            var ra = EntityResolver.Resolve(ctx, model, a, "a", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment);
-            var rb = b is null ? null : EntityResolver.Resolve(ctx, model, b, "b", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment);
-            var ga = Seen(ra, t, part, "a");
-            var gb = rb is null ? null : Seen(rb, t, part, "b");
+            var ra = EntityResolver.Resolve(ctx, model, a, "a", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment, EntityKind.Face);
+            var rb = b is null ? null : EntityResolver.Resolve(ctx, model, b, "b", EntityKind.Edge, EntityKind.Vertex, EntityKind.SketchSegment, EntityKind.Face);
+            Vec3? textSheet = text is { } tx ? new Vec3(Units.M(tx.X), Units.M(tx.Y), 0) : null;
+            var ga = ra.Obj is IFace2 fa
+                ? SeenFaceSilhouette(ctx.App, hit, fa, t, ra.Pick is Vec3 paPick ? t.ApplyPoint(paPick) : textSheet, ra.Label, "a")
+                : Seen(ra, t, part, "a");
+            var gb = rb is null ? null : (rb.Obj is IFace2 fb
+                ? SeenFaceSilhouette(ctx.App, hit, fb, t, rb.Pick is Vec3 pbPick ? t.ApplyPoint(pbPick) : textSheet, rb.Label, "b")
+                : Seen(rb, t, part, "b"));
             if (gb is not null && ga.Pick.DistanceTo(gb.Pick) < PosTol && ga.Kind == gb.Kind)
                 throw SwException.InvalidArgument("'a' and 'b' are drawn at the same place in this view.", "Pick two different edges or vertices.");
             if (k is "radial" or "diameter" or "hole_callout" && !(ga.Kind == "circle" && ga.FaceOn))
@@ -1376,6 +1381,45 @@ public sealed partial class DrawingService(SwSession session)
 
     private static Vec3 Flat(Vec3 p) => new(p.X, p.Y, 0);
 
+    /// <summary>Resolves a revolved/cylindrical/conical model face to its closest visible 2D silhouette edge in the view.</summary>
+    private static OnSheet SeenFaceSilhouette(ISldWorks app, ViewHit hit, IFace2 face, Xform t, Vec3? preferSheet, string label, string arg)
+    {
+        var raw = (object?)hit.View.GetVisibleEntities2(null, (int)swViewEntityType_e.swViewEntityType_SilhouetteEdge);
+        var items = raw as object[] ?? [];
+        ISilhouetteEdge? bestSil = null;
+        Vec3 bestP0 = default, bestP1 = default, bestMid = default;
+        double bestDist = double.PositiveInfinity;
+        foreach (var item in items)
+        {
+            if (item is not ISilhouetteEdge sil) continue;
+            IFace2? sf;
+            try { sf = sil.GetFace(); }
+            catch (COMException) { continue; }
+            if (sf is null || app.IsSame(sf, face) != (int)swObjectEquality.swObjectSame) continue;
+
+            var spArr = ComArgs.Doubles((object?)sil.GetStartPoint()?.ArrayData);
+            var epArr = ComArgs.Doubles((object?)sil.GetEndPoint()?.ArrayData);
+            if (spArr.Length < 3 || epArr.Length < 3) continue;
+            var p0 = t.ApplyPoint(new Vec3(spArr[0], spArr[1], spArr[2]));
+            var p1 = t.ApplyPoint(new Vec3(epArr[0], epArr[1], epArr[2]));
+            var mid = new Vec3((p0.X + p1.X) / 2, (p0.Y + p1.Y) / 2, (p0.Z + p1.Z) / 2);
+            double dist = preferSheet is Vec3 ps ? Flat(mid).DistanceTo(Flat(ps)) : 0;
+            if (bestSil is null || dist < bestDist)
+            {
+                bestSil = sil;
+                bestP0 = p0;
+                bestP1 = p1;
+                bestMid = mid;
+                bestDist = dist;
+            }
+        }
+        if (bestSil is null)
+            throw SwException.InvalidArgument(
+                $"'{arg}' ({label}) has no visible silhouette edge in '{hit.Name}'.",
+                "Face references work for cylindrical/conical revolved faces seen from the side (e.g. turned chamfers or barb profiles); use an edge reference for planar faces.");
+        return new OnSheet("line", bestP0, bestP1, bestMid, null, null, false, label, bestSil);
+    }
+
     /// <summary>Sheet length per model length of a model-to-sheet transform (rotation row length × scale), else the view scale.</summary>
     private static double SheetScale(double[] xf, double viewScale)
     {
@@ -1471,6 +1515,25 @@ public sealed partial class DrawingService(SwSession session)
         // pick first: a leader attaches where the entity was picked, not at its end point.
         var sm = d.Sel();
         int before = sm.GetSelectedObjectCount2(-1);
+        if (g.Silhouette is ISilhouetteEdge sil)
+        {
+            var silData = sm.CreateSelectData();
+            silData.View = (View)(object)hit.View;
+            silData.Mark = mark;
+            if (sil.Select2(append, silData) && sm.GetSelectedObjectCount2(-1) == before + 1)
+            {
+                checks.Add($"'{arg}' selected silhouette edge (ISilhouetteEdge.Select2)");
+                return;
+            }
+            while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
+            if (d.Extension.SelectByID2("", "SILHOUETTE", g.Mid.X, g.Mid.Y, 0, append, mark, null, 0) && sm.GetSelectedObjectCount2(-1) == before + 1)
+            {
+                checks.Add($"'{arg}' picked silhouette edge at sheet midpoint");
+                return;
+            }
+            while (sm.GetSelectedObjectCount2(-1) > before) sm.DeSelect2(sm.GetSelectedObjectCount2(-1), -1);
+            throw new SwException(ErrorCodes.FeatureFailed, $"Could not select the silhouette edge of '{arg}' ({r.Label}) in '{hit.Name}'.");
+        }
         if (pickFirst && !append && before == 0)
         {
             // A pick in the active view selects the view itself (type 12) as well as the entity under the point (VERIFIED):

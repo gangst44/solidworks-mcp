@@ -177,8 +177,8 @@ public sealed class DrawingTools(SwSession session)
                  "dimension_tolerance_set with the returned name.")]
     public async Task<string> DrwDimensionAdd(
         [Description("View name (drw_info lists views).")] string view,
-        [Description("Edge or vertex of the view's model.")] EntityRef a,
-        [Description("Second edge or vertex (distance or angle).")] EntityRef? b = null,
+        [Description("Edge, vertex, sketch_segment, or revolved/conical face (resolves to visible silhouette edge, e.g. turned chamfers).")] EntityRef a,
+        [Description("Second edge, vertex, sketch_segment, or revolved face (distance, angle, or chamfer reference).")] EntityRef? b = null,
         [Description("linear | horizontal | vertical | radial | diameter | angular | hole_callout | chamfer (a=chamfer edge, b=reference edge)")] string kind = "linear",
         [Description("Dimension text [x,y] sheet mm; default: beside the view.")] double[]? textAtMm = null,
         [Description(DocDesc)] string? doc = null,
