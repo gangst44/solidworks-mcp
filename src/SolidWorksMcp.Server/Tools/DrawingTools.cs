@@ -265,11 +265,11 @@ public sealed class DrawingTools(SwSession session)
         }, cancellationToken), progress, "drw_table_add");
 
     [McpServerTool(Name = "drw_bom_add", Title = "Bill of materials", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("BOM / bill of materials table (top level) for the model shown in a view. Returns the rows and columns read back from the table.")]
+    [Description("BOM / bill of materials table (top level) for the model shown in a view. When atMm is omitted, snaps automatically to the sheet format's BOM anchor point (e.g. title block header). Returns the rows and columns read back from the table.")]
     public Task<string> DrwBomAdd(
         IProgress<ProgressNotificationValue> progress,
         [Description("View whose model is listed.")] string view,
-        [Description("Table top-right corner [x,y] sheet mm; default: the sheet's top-right corner.")] double[]? atMm = null,
+        [Description("Optional manual top-right corner [x,y] sheet mm; omit to snap automatically to the sheet format's BOM anchor point.")] double[]? atMm = null,
         [Description("BOM template (.sldbomtbt); default: bom-standard.")] string? template = null,
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>

@@ -1877,6 +1877,7 @@ public sealed partial class DrawingService(SwSession session)
             var sheet = SheetOf(drw, hit);
             string path = tpl ?? DefaultBomTemplate(ctx);
             var sp = sheet.DrwProps();
+            bool useAnchor = at is null;
             var (x, y) = at ?? (sp.Length >= 7 ? (sp[5] * 1000 - 10, sp[6] * 1000 - 10) : (400, 280));
             string config = hit.View.ReferencedConfiguration is { Length: > 0 } c ? c : DocDefault;
             d.ClearSelection2(true);
@@ -1884,8 +1885,19 @@ public sealed partial class DrawingService(SwSession session)
             // makes it. Assemblies keep top-level.
             int bomType = model.GetType() == (int)swDocumentTypes_e.swDocPART
                 ? (int)swBomType_e.swBomType_PartsOnly : (int)swBomType_e.swBomType_TopLevelOnly;
-            var bom = hit.View.InsertBomTable4(false, Units.M(x), Units.M(y), (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight,
-                bomType, config, path, false, 0, false);
+            IBomTableAnnotation? bom = null;
+            if (useAnchor)
+            {
+                // Snap automatically to the sheet format's BOM anchor point (e.g. title block header)
+                bom = hit.View.InsertBomTable4(true, 0, 0, (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_BottomRight,
+                    bomType, config, path, false, 0, false);
+            }
+            if (bom is null)
+            {
+                useAnchor = false;
+                bom = hit.View.InsertBomTable4(false, Units.M(x), Units.M(y), (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight,
+                    bomType, config, path, false, 0, false);
+            }
             d.ClearSelection2(true);
             if (bom is null)
                 throw new SwException(ErrorCodes.FeatureFailed, $"SOLIDWORKS created no BOM for '{hit.Name}'.",
