@@ -265,6 +265,16 @@ public sealed class DrawingTools(SwSession session)
             Doc = doc, Kind = kind, View = view, Origin = origin, Face = face, Revisions = revisions, AtMm = atMm, Template = template, ItemNo = itemNo,
         }, cancellationToken), progress, "drw_table_add");
 
+    [McpServerTool(Name = "drw_table_delete", Title = "Delete drawing tables on a sheet", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
+    [Description("Deletes drawing tables (cut_list, bom, hole, revision, or all) from the specified sheet (or current sheet).")]
+    public Task<string> DrwTableDelete(
+        IProgress<ProgressNotificationValue> progress,
+        [Description("Sheet name (drw_info lists sheets); default: current sheet.")] string? sheet = null,
+        [Description("Table kind filter: all | cut_list | bom | hole | revision (default: all).")] string? kind = null,
+        [Description(DocDesc)] string? doc = null,
+        CancellationToken cancellationToken = default) =>
+        Output.Json(_svc.TableDeleteAsync(sheet, kind, doc, cancellationToken), progress, "drw_table_delete");
+
     [McpServerTool(Name = "drw_bom_add", Title = "Bill of materials", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("BOM / bill of materials table (top level) for the model shown in a view. When atMm is omitted, snaps automatically to the sheet format's BOM anchor point (e.g. title block header). Returns the rows and columns read back from the table.")]
     public Task<string> DrwBomAdd(
@@ -276,15 +286,15 @@ public sealed class DrawingTools(SwSession session)
         CancellationToken cancellationToken = default) =>
         Output.Json(_svc.BomAddAsync(view, atMm, template, doc, cancellationToken), progress, "drw_bom_add");
 
-    [McpServerTool(Name = "drw_center_marks", Title = "Center marks", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Center marks on the holes seen face-on in drawing views. Returns the center marks added per view, counted before and " +
-                 "after; none comes with a hint why.")]
+    [McpServerTool(Name = "drw_center_marks", Title = "Center marks", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    [Description("Adds center marks on holes seen face-on in drawing views, or deletes all center marks in the specified view(s) when delete=true.")]
     public Task<string> DrwCenterMarks(
         IProgress<ProgressNotificationValue> progress,
         [Description("View names; default: the views of the current sheet.")] string[]? views = null,
+        [Description("Delete all center marks in the specified view(s) when true (e.g. to clear stray auto-inserted pattern centermarks).")] bool delete = false,
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
-        Output.Json(_svc.CenterMarksAsync(views, doc, cancellationToken), progress, "drw_center_marks");
+        Output.Json(_svc.CenterMarksAsync(views, delete, doc, cancellationToken), progress, "drw_center_marks");
 
     [McpServerTool(Name = "drw_info", Title = "Drawing info", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Drawing overview: sheets (size, scale, projection, format) and their views (name, type, orientation, scale, centerMm, " +

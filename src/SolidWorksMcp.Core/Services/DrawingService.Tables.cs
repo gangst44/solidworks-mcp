@@ -44,8 +44,125 @@ public sealed class DrwTableResult : ToolResult
     public IReadOnlyList<ResolvedInfo>? Resolved { get; init; }
 }
 
+public sealed class DrwTableDeleteResult : ToolResult
+{
+    public required string Sheet { get; init; }
+    public required string Kind { get; init; }
+    public int Deleted { get; init; }
+    public int Remaining { get; init; }
+    public IReadOnlyList<string>? Names { get; init; }
+}
+
 public sealed partial class DrawingService
 {
+    // ================================================================== drw_table_delete
+
+    public Task<DrwTableDeleteResult> TableDeleteAsync(string? sheet, string? kind, string? doc, CancellationToken ct = default)
+    {
+        string filter = DrawingLayout.Norm(kind) switch
+        {
+            null or "" or "all" => "all",
+            "cut_list" or "cutlist" or "weldment" or "weldment_cut_list" => "cut_list",
+            "bom" or "bill_of_materials" => "bom",
+            "hole" or "hole_table" => "hole",
+            "revision" or "revision_table" => "revision",
+            _ => throw SwException.InvalidArgument($"Unknown table kind '{kind}'.", "Use all, cut_list, bom, hole, or revision."),
+        };
+        return session.RunAsync("drw_table_delete", ctx =>
+        {
+            var d = ctx.Doc;
+            var drw = ctx.Drawing();
+            ISheet sh;
+            if (!string.IsNullOrWhiteSpace(sheet))
+            {
+                sh = drw.DrwSheet(sheet.Trim()) ?? throw new SwException(ErrorCodes.EntityNotFound, $"Sheet '{sheet}' not found.");
+                drw.ActivateSheet(sh.GetName());
+            }
+            else
+            {
+                sh = drw.DrwCurrentSheet() ?? throw new SwException(ErrorCodes.Internal, "The drawing has no current sheet.");
+            }
+            string sheetName = sh.GetName();
+            var sheetViews = new List<IView>();
+            if (drw.DrwSheetView() is IView sv) sheetViews.Add(sv);
+            sheetViews.AddRange(sh.DrwViews());
+
+            var tables = new List<ITableAnnotation>();
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var v in sheetViews)
+            {
+                foreach (var t in ComArgs.Objects<ITableAnnotation>((object?)v.GetTableAnnotations()))
+                {
+                    string key = Safe(() => t.GetAnnotation()?.GetName(), "") ?? Guid.NewGuid().ToString();
+                    if (seenNames.Add(key)) tables.Add(t);
+                }
+                foreach (var an in v.DrwAnnotations())
+                {
+                    if (Safe(() => an.GetType(), -1) != (int)swAnnotationType_e.swTableAnnotation) continue;
+                    if (Safe(() => (object?)an.GetSpecificAnnotation() as ITableAnnotation, null) is ITableAnnotation t)
+                    {
+                        string key = Safe(() => an.GetName(), "") ?? Guid.NewGuid().ToString();
+                        if (seenNames.Add(key)) tables.Add(t);
+                    }
+                }
+            }
+
+            static bool MatchesKind(ITableAnnotation t, string f)
+            {
+                if (f == "all") return true;
+                int tt = Safe(() => t.Type, -1);
+                return f switch
+                {
+                    "cut_list" => tt == (int)swTableAnnotationType_e.swTableAnnotation_WeldmentCutList,
+                    "bom" => tt == (int)swTableAnnotationType_e.swTableAnnotation_BillOfMaterials,
+                    "hole" => tt == (int)swTableAnnotationType_e.swTableAnnotation_HoleChart,
+                    "revision" => tt == (int)swTableAnnotationType_e.swTableAnnotation_RevisionBlock,
+                    _ => true,
+                };
+            }
+
+            var deletedNames = new List<string>();
+            int deleted = 0;
+            foreach (var t in tables)
+            {
+                if (!MatchesKind(t, filter)) continue;
+                string label = Safe(() => t.GetAnnotation()?.GetName(), "") ?? "Table";
+                IFeature? feat = Safe(() => (object?)t as IWeldmentCutListAnnotation, null) is IWeldmentCutListAnnotation wcl
+                    ? Safe(() => (object?)wcl.WeldmentCutListFeature?.GetFeature() as IFeature, null)
+                    : Safe(() => (object?)t as IBomTableAnnotation, null) is IBomTableAnnotation bom
+                        ? Safe(() => (object?)bom.BomFeature?.GetFeature() as IFeature, null)
+                        : Safe(() => (object?)t as IHoleTableAnnotation, null) is IHoleTableAnnotation ht
+                            ? Safe(() => (object?)ht.HoleTable?.GetFeature() as IFeature, null)
+                            : Safe(() => (object?)t as IRevisionTableAnnotation, null) is IRevisionTableAnnotation rt
+                                ? Safe(() => (object?)rt.RevisionTableFeature?.GetFeature() as IFeature, null)
+                                : null;
+                bool ok = (feat is not null && DeleteFeature(d, feat))
+                       || (Safe(() => t.GetAnnotation(), null) is IAnnotation an && DeleteAnnotation(d, an));
+                if (ok)
+                {
+                    deleted++;
+                    deletedNames.Add(label);
+                }
+            }
+
+            d.ClearSelection2(true);
+            d.GraphicsRedraw2();
+            int remaining = 0;
+            if (drw.DrwSheetView() is IView svAfter) remaining += Safe(() => svAfter.GetTableAnnotationCount(), 0);
+            foreach (var v in sh.DrwViews()) remaining += Safe(() => v.GetTableAnnotationCount(), 0);
+
+            return new DrwTableDeleteResult
+            {
+                Doc = ctx.Title(d),
+                Sheet = sheetName,
+                Kind = filter,
+                Deleted = deleted,
+                Remaining = remaining,
+                Names = deletedNames,
+            };
+        }, RunOptions.Write(doc) with { Timeout = Longer(session, 60) }, ct);
+    }
+
     // ================================================================== drw_table_add
 
     public Task<DrwTableResult> TableAddAsync(DrwTableRequest q, CancellationToken ct = default)

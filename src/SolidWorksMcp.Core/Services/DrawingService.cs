@@ -1948,7 +1948,7 @@ public sealed partial class DrawingService(SwSession session)
 
     // ================================================================== drw_center_marks
 
-    public Task<DrwCountResult> CenterMarksAsync(IReadOnlyList<string>? views, string? doc, CancellationToken ct = default) =>
+    public Task<DrwCountResult> CenterMarksAsync(IReadOnlyList<string>? views, bool delete, string? doc, CancellationToken ct = default) =>
         session.RunAsync("drw_center_marks", ctx =>
         {
             var d = ctx.Doc;
@@ -1962,12 +1962,29 @@ public sealed partial class DrawingService(SwSession session)
             {
                 int before = Count(t.View).CenterMarks;
                 Activate(drw, t);
-                int mask = (int)(swAutoInsertCenterMarkTypes_e.swAutoInsertCenterMarkType_Hole | swAutoInsertCenterMarkTypes_e.swAutoInsertCenterMarkType_Slots);
-                bool ok = t.View.AutoInsertCenterMarks2(mask, 0, true, true, true,
-                    0.0025, 0.0005, true, false, 0);
-                int after = Count(t.View).CenterMarks;
-                if (!ok && after == before) ctx.Warn($"AutoInsertCenterMarks2 returned false for '{t.Name}'.");
-                counts.Add(new DrwViewCount { View = t.Name, Before = before, After = after, Added = after - before });
+                if (delete)
+                {
+                    var anns = new List<IAnnotation>();
+                    foreach (var an in t.View.DrwAnnotations())
+                        if (Safe(() => an.GetType(), -1) == (int)swAnnotationType_e.swCenterMarkSym)
+                            anns.Add(an);
+                    foreach (var cm in ComArgs.Objects<ICenterMark>((object?)t.View.GetCenterMarks()))
+                        if (Safe(() => (object?)cm.GetAnnotation() as IAnnotation, null) is IAnnotation cma)
+                            anns.Add(cma);
+                    foreach (var an in anns)
+                        DeleteAnnotation(d, an);
+                    int afterDel = Count(t.View).CenterMarks;
+                    counts.Add(new DrwViewCount { View = t.Name, Before = before, After = afterDel, Added = afterDel - before });
+                }
+                else
+                {
+                    int mask = (int)(swAutoInsertCenterMarkTypes_e.swAutoInsertCenterMarkType_Hole | swAutoInsertCenterMarkTypes_e.swAutoInsertCenterMarkType_Slots);
+                    bool ok = t.View.AutoInsertCenterMarks2(mask, 0, true, true, true,
+                        0.0025, 0.0005, true, false, 0);
+                    int after = Count(t.View).CenterMarks;
+                    if (!ok && after == before) ctx.Warn($"AutoInsertCenterMarks2 returned false for '{t.Name}'.");
+                    counts.Add(new DrwViewCount { View = t.Name, Before = before, After = after, Added = after - before });
+                }
             }
             d.ClearSelection2(true);
             d.GraphicsRedraw2();
@@ -1975,7 +1992,7 @@ public sealed partial class DrawingService(SwSession session)
             return new DrwCountResult
             {
                 Doc = ctx.Title(d), Added = added, Views = counts,
-                Hint = added > 0 ? null :
+                Hint = delete ? null : added > 0 ? null :
                     "No center marks were added: the views show no holes face-on (center marks go on circular edges seen as circles), " +
                     "or the holes already have them. In testing, a long SOLIDWORKS session sometimes stopped adding center marks until " +
                     "SOLIDWORKS was restarted.",
