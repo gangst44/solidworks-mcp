@@ -306,18 +306,19 @@ public sealed class DrawingTools(SwSession session)
         CancellationToken cancellationToken = default) =>
         Output.Json(_svc.PredefinedPopulateAsync(model, scale, doc, cancellationToken), progress, "drw_predefined_populate");
 
-    [McpServerTool(Name = "drw_view_move_scale", Title = "Move, rescale, rotate, or delete drawing view", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "drw_view_move_scale", Title = "Move, rescale, rotate, hide, or delete drawing view", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Moves an existing drawing view to [x,y] sheet mm, changes its scale (e.g. \"1:2\", \"2:1\", or \"sheet\"), " +
-                 "rotates it by angleDeg (e.g. 90 for horizontal flat patterns), or deletes it (delete=true). Rebuilds and returns updated bounds.")]
+                 "rotates it by angleDeg (e.g. 90 for horizontal flat patterns), shows/hides it (visible=false for BOM-only sheets), or deletes it (delete=true). Rebuilds and returns updated bounds.")]
     public async Task<string> DrwViewMoveScale(
         [Description("View name (drw_info lists views).")] string view,
         [Description("New view center [x,y] sheet mm from lower-left corner.")] double[]? centerMm = null,
         [Description("New view scale, e.g. \"1:2\", or \"sheet\" to follow sheet scale.")] string? scale = null,
         [Description("Optional view rotation angle in degrees (e.g. 90 for horizontal flat patterns).")] double? angleDeg = null,
+        [Description("Show (true) or hide (false) the view (e.g. hide the BOM host view on a BOM-only A4 sheet).")] bool? visible = null,
         [Description("Delete the drawing view when true.")] bool delete = false,
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
-        ResultJson.Serialize(await _svc.ViewMoveScaleAsync(view, centerMm, scale, angleDeg, delete, doc, cancellationToken));
+        ResultJson.Serialize(await _svc.ViewMoveScaleAsync(view, centerMm, scale, angleDeg, visible, delete, doc, cancellationToken));
 
     [McpServerTool(Name = "drw_dimension_edit", Title = "Move, label, or delete drawing dimension", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Edits or deletes an existing display dimension in a drawing view: move its text to [x,y] sheet mm, set prefix/suffix " +

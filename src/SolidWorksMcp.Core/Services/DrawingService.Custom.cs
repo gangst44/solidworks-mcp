@@ -19,7 +19,7 @@ public sealed class DrwDimensionEditResult : ToolResult
     public IReadOnlyList<string>? Checks { get; init; }
 }
 
-public sealed record DrwNoteItem(string Name, string Text, double[]? AtMm, bool IsBendNote);
+public sealed record DrwNoteItem(string Name, string Text, double[]? AtMm, bool IsBendNote, double[]? LeaderTipMm = null);
 
 public sealed class DrwNoteListResult : ToolResult
 {
@@ -110,12 +110,12 @@ public sealed partial class DrawingService
 
     // ================================================================== drw_view_move_scale
 
-    public Task<DrwViewResult> ViewMoveScaleAsync(string? view, double[]? centerMm, string? scale, double? angleDeg, bool delete, string? doc, CancellationToken ct = default)
+    public Task<DrwViewResult> ViewMoveScaleAsync(string? view, double[]? centerMm, string? scale, double? angleDeg, bool? visible, bool delete, string? doc, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(view))
             throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
-        if (!delete && centerMm is null && string.IsNullOrWhiteSpace(scale) && angleDeg is null)
-            throw SwException.InvalidArgument("Provide at least one of 'centerMm' ([x,y] sheet mm), 'scale' (e.g. \"1:2\" or \"sheet\"), 'angleDeg' (e.g. 90), or delete=true.");
+        if (!delete && centerMm is null && string.IsNullOrWhiteSpace(scale) && angleDeg is null && visible is null)
+            throw SwException.InvalidArgument("Provide at least one of 'centerMm' ([x,y] sheet mm), 'scale' (e.g. \"1:2\" or \"sheet\"), 'angleDeg' (e.g. 90), 'visible' (true/false), or delete=true.");
         if (angleDeg is double ad && !double.IsFinite(ad))
             throw SwException.InvalidArgument("'angleDeg' must be a finite number in degrees.");
 
@@ -189,6 +189,12 @@ public sealed partial class DrawingService
             {
                 v.DrwMoveTo(nx, ny);
                 checks.Add($"moved to [{Math.Round(nx * 1000, 2)}, {Math.Round(ny * 1000, 2)}] mm");
+            }
+
+            if (visible is bool vis)
+            {
+                v.SetVisible(vis, true);
+                checks.Add(vis ? "view shown (visible=true)" : "view hidden (visible=false)");
             }
 
             d.EditRebuild3();
@@ -391,7 +397,14 @@ public sealed partial class DrawingService
                 double[]? atMm = pos is { Length: >= 2 } ? [Math.Round(pos[0] * 1000, 3), Math.Round(pos[1] * 1000, 3)] : null;
                 bool isBend = false;
                 try { isBend = n.IsBendLineNote; } catch { /* ignore */ }
-                items.Add(new DrwNoteItem(name, text, atMm, isBend));
+                double[]? leaderTipMm = null;
+                try
+                {
+                    if (n.GetLeaderCount() > 0 && ComArgs.Doubles((object?)n.GetLeaderAtIndex(0)) is { Length: >= 2 } lp)
+                        leaderTipMm = [Math.Round(lp[0] * 1000, 3), Math.Round(lp[1] * 1000, 3)];
+                }
+                catch { /* ignore */ }
+                items.Add(new DrwNoteItem(name, text, atMm, isBend, leaderTipMm));
             }
             return new DrwNoteListResult { Doc = ctx.Title(d), Scope = scope, Notes = items };
         }, RunOptions.Read(doc), ct);
