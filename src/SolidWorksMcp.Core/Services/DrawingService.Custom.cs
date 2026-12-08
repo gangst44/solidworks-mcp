@@ -232,8 +232,10 @@ public sealed partial class DrawingService
                                 $"Available bodies: {string.Join(", ", allBodies.Select(b => b.Name).Take(25))}");
                         matched.Add(found);
                     }
-                    v.Bodies = matched.ToArray();
-                    checks.Add($"isolated {matched.Count} body(ies): {string.Join(", ", bodies)}");
+                    var wrappers = matched.Select(b => new System.Runtime.InteropServices.DispatchWrapper(b)).ToArray();
+                    v.Bodies = wrappers;
+                    d.ForceRebuild3(false);
+                    checks.Add($"isolated {matched.Count} body(ies) via DispatchWrapper (view reports {Safe(() => v.GetBodiesCount(), -1)} body(ies)): {string.Join(", ", bodies)}");
                 }
             }
 
