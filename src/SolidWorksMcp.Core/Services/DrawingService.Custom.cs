@@ -703,11 +703,14 @@ public sealed partial class DrawingService
                         var ml = sheet.InsertMagneticLine(mp0, mp1);
                         if (ml is not null)
                         {
+                            double lineLenM = Math.Sqrt(
+                                (last.X - first.X) * (last.X - first.X) +
+                                (last.Y - first.Y) * (last.Y - first.Y)) / 1000.0;
                             ml.EqualSpacing = true;
                             for (int k = 0; k < grp.Count; k++)
                             {
-                                double loc = grp.Count == 1 ? 0.5 : (double)k / (grp.Count - 1);
-                                try { ml.AddNote((Note)grp[k].Note, loc); } catch { /* ignore */ }
+                                double locM = grp.Count == 1 ? lineLenM * 0.5 : (double)k / (grp.Count - 1) * lineLenM;
+                                try { ml.AddNote((Note)grp[k].Note, locM); } catch { /* ignore */ }
                             }
                             magCreated++;
                         }
