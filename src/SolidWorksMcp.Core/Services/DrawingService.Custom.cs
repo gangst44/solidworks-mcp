@@ -37,6 +37,16 @@ public sealed class DrwNoteMoveResult : ToolResult
     public IReadOnlyList<string>? Checks { get; init; }
 }
 
+public sealed class DrwBalloonsArrangeResult : ToolResult
+{
+    public required string View { get; init; }
+    public int Arranged { get; init; }
+    public int Swaps { get; init; }
+    public int RemainingCrossings { get; init; }
+    public required IReadOnlyList<DrwNoteItem> Balloons { get; init; }
+    public IReadOnlyList<string>? Checks { get; init; }
+}
+
 public sealed partial class DrawingService
 {
     // ================================================================== drw_predefined_populate
@@ -494,6 +504,186 @@ public sealed partial class DrawingService
                 Deleted = false,
                 AtMm = posMm,
                 Checks = checks,
+            };
+        }, RunOptions.Write(doc), ct);
+    }
+
+    // ================================================================== drw_balloons_arrange
+
+    public Task<DrwBalloonsArrangeResult> BalloonsArrangeAsync(string? view, double marginMm, double spacingMm, string? doc, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(view))
+            throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
+        if (!double.IsFinite(marginMm) || marginMm < 5 || marginMm > 80)
+            throw SwException.InvalidArgument($"'marginMm' must be between 5 and 80 (got {marginMm}).");
+        if (!double.IsFinite(spacingMm) || spacingMm < 6 || spacingMm > 40)
+            throw SwException.InvalidArgument($"'spacingMm' must be between 6 and 40 (got {spacingMm}).");
+
+        return session.RunAsync("drw_balloons_arrange", ctx =>
+        {
+            var d = ctx.Doc;
+            var drw = ctx.Drawing();
+            var hit = FindView(ctx, drw, view, nameof(view));
+            var sheet = SheetOf(drw, hit);
+            var sp = sheet.DrwProps();
+            double sheetW = sp.Length >= 6 && sp[5] > 0 ? sp[5] * 1000.0 : 420.0;
+            double sheetH = sp.Length >= 7 && sp[6] > 0 ? sp[6] * 1000.0 : 297.0;
+
+            var balloons = new List<(INote Note, IAnnotation Ann, string Name, string Text, double TipX, double TipY)>();
+            foreach (var n in hit.View.DrwNotes())
+            {
+                bool isBal = false;
+                try { isBal = n.IsBomBalloon(); } catch { /* ignore */ }
+                if (!isBal) continue;
+                var ann = n.DrwAnnotation();
+                if (ann is null) continue;
+                double tx = 0, ty = 0;
+                bool hasTip = false;
+                try
+                {
+                    if (n.GetLeaderCount() > 0 && ComArgs.Doubles((object?)n.GetLeaderAtIndex(0)) is { Length: >= 2 } lp)
+                    {
+                        tx = lp[0] * 1000.0;
+                        ty = lp[1] * 1000.0;
+                        hasTip = true;
+                    }
+                }
+                catch { /* ignore */ }
+                if (!hasTip)
+                {
+                    var pos = ann.DrwPosition();
+                    if (pos.Length >= 2) { tx = pos[0] * 1000.0; ty = pos[1] * 1000.0; }
+                }
+                balloons.Add((n, ann, n.GetName() ?? "", (n.GetText() ?? "").Trim(), tx, ty));
+            }
+            if (balloons.Count == 0)
+                throw SwException.InvalidArgument($"No BOM balloons found in '{hit.Name}'.", "Run drw_annotation_add (kind: 'balloon') first.");
+
+            var geo = GeometryBox(ctx, hit);
+            double minX = 28.0, maxX = sheetW - 18.0, minY = 20.0, maxY = sheetH - 18.0;
+            bool IsKeepOut(double x, double y) => sheetW > 300 && x >= 198.0 && y <= 78.0;
+
+            double leftX = Math.Max(minX, geo.X0 - marginMm);
+            double rightX = Math.Min(maxX, geo.X1 + marginMm);
+            double botY = Math.Max(minY, geo.Y0 - marginMm);
+            double topY = Math.Min(maxY, geo.Y1 + marginMm);
+            double cx = (geo.X0 + geo.X1) / 2.0, cy = (geo.Y0 + geo.Y1) / 2.0;
+
+            var counts = new int[4];
+            foreach (var b in balloons)
+            {
+                double dx = (b.TipX - cx) / Math.Max(1.0, geo.W / 2.0);
+                double dy = (b.TipY - cy) / Math.Max(1.0, geo.H / 2.0);
+                int side = Math.Abs(dx) >= Math.Abs(dy) ? (dx < 0 ? 0 : 1) : (dy < 0 ? 2 : 3);
+                if (side == 3 && dy < 0.85) side = dx < 0 ? 0 : 1;
+                counts[side]++;
+            }
+
+            var slots = new List<(double X, double Y)>(balloons.Count);
+            void AddVerticalSlots(double x, int count, double yLo, double yHi)
+            {
+                if (count <= 0) return;
+                if (IsKeepOut(x, yLo)) yLo = Math.Max(yLo, 84.0);
+                double span = Math.Max(spacingMm * Math.Max(0, count - 1), yHi - yLo);
+                double mid = (yLo + yHi) / 2.0;
+                double lo = Math.Max(minY, mid - span / 2.0);
+                double hi = Math.Min(maxY, lo + span);
+                if (IsKeepOut(x, lo)) { lo = 84.0; hi = Math.Min(maxY, Math.Max(hi, lo + spacingMm * Math.Max(0, count - 1))); }
+                for (int i = 0; i < count; i++)
+                {
+                    double y = count == 1 ? (lo + hi) / 2.0 : hi - i * (hi - lo) / (count - 1);
+                    slots.Add((x, y));
+                }
+            }
+            void AddHorizontalSlots(double y, int count, double xLo, double xHi)
+            {
+                if (count <= 0) return;
+                if (IsKeepOut(xHi, y)) xHi = Math.Min(xHi, 194.0);
+                double span = Math.Max(spacingMm * Math.Max(0, count - 1), xHi - xLo);
+                double mid = (xLo + xHi) / 2.0;
+                double hi = Math.Min(IsKeepOut(maxX, y) ? 194.0 : maxX, mid + span / 2.0);
+                double lo = Math.Max(minX, hi - span);
+                for (int i = 0; i < count; i++)
+                {
+                    double x = count == 1 ? (lo + hi) / 2.0 : lo + i * (hi - lo) / (count - 1);
+                    slots.Add((x, y));
+                }
+            }
+
+            AddVerticalSlots(leftX, counts[0], geo.Y0, geo.Y1);
+            AddVerticalSlots(rightX, counts[1], geo.Y0, geo.Y1);
+            AddHorizontalSlots(botY, counts[2], geo.X0, geo.X1);
+            AddHorizontalSlots(topY, counts[3], geo.X0, geo.X1);
+
+            int nBal = balloons.Count;
+            var assign = Enumerable.Range(0, nBal).ToArray();
+
+            static double Dist(double x1, double y1, double x2, double y2) => Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+            static double Cross2(double ax, double ay, double bx, double by, double cx2, double cy2) => (bx - ax) * (cy2 - ay) - (by - ay) * (cx2 - ax);
+            static bool SegmentsIntersect(double ax, double ay, double bx, double by, double cx2, double cy2, double dx2, double dy2)
+            {
+                double d1 = Cross2(cx2, cy2, dx2, dy2, ax, ay);
+                double d2 = Cross2(cx2, cy2, dx2, dy2, bx, by);
+                double d3 = Cross2(ax, ay, bx, by, cx2, cy2);
+                double d4 = Cross2(ax, ay, bx, by, dx2, dy2);
+                return ((d1 > 1e-6 && d2 < -1e-6) || (d1 < -1e-6 && d2 > 1e-6)) &&
+                       ((d3 > 1e-6 && d4 < -1e-6) || (d3 < -1e-6 && d4 > 1e-6));
+            }
+
+            int totalSwaps = 0;
+            for (int iter = 0; iter < 500; iter++)
+            {
+                bool changed = false;
+                for (int i = 0; i < nBal; i++)
+                {
+                    for (int j = i + 1; j < nBal; j++)
+                    {
+                        var si = slots[assign[i]];
+                        var sj = slots[assign[j]];
+                        double cur = Dist(balloons[i].TipX, balloons[i].TipY, si.X, si.Y) + Dist(balloons[j].TipX, balloons[j].TipY, sj.X, sj.Y);
+                        double swp = Dist(balloons[i].TipX, balloons[i].TipY, sj.X, sj.Y) + Dist(balloons[j].TipX, balloons[j].TipY, si.X, si.Y);
+                        bool cross = SegmentsIntersect(balloons[i].TipX, balloons[i].TipY, si.X, si.Y, balloons[j].TipX, balloons[j].TipY, sj.X, sj.Y);
+                        if (cross || swp < cur - 1e-3)
+                        {
+                            (assign[i], assign[j]) = (assign[j], assign[i]);
+                            totalSwaps++;
+                            changed = true;
+                        }
+                    }
+                }
+                if (!changed) break;
+            }
+
+            int remainingCross = 0;
+            for (int i = 0; i < nBal; i++)
+                for (int j = i + 1; j < nBal; j++)
+                    if (SegmentsIntersect(balloons[i].TipX, balloons[i].TipY, slots[assign[i]].X, slots[assign[i]].Y,
+                                          balloons[j].TipX, balloons[j].TipY, slots[assign[j]].X, slots[assign[j]].Y))
+                        remainingCross++;
+
+            var resultItems = new List<DrwNoteItem>(nBal);
+            for (int i = 0; i < nBal; i++)
+            {
+                var slot = slots[assign[i]];
+                balloons[i].Ann.SetPosition2(slot.X / 1000.0, slot.Y / 1000.0, 0);
+                resultItems.Add(new DrwNoteItem(
+                    balloons[i].Name,
+                    balloons[i].Text,
+                    [Math.Round(slot.X, 2), Math.Round(slot.Y, 2)],
+                    false,
+                    [Math.Round(balloons[i].TipX, 2), Math.Round(balloons[i].TipY, 2)]));
+            }
+            d.GraphicsRedraw2();
+
+            return new DrwBalloonsArrangeResult
+            {
+                Doc = ctx.Title(d),
+                View = hit.Name,
+                Arranged = nBal,
+                Swaps = totalSwaps,
+                RemainingCrossings = remainingCross,
+                Balloons = resultItems,
+                Checks = [$"arranged {nBal} BOM balloon(s) around '{hit.Name}' ({totalSwaps} 2-opt swap(s), {remainingCross} crossing(s))"],
             };
         }, RunOptions.Write(doc), ct);
     }

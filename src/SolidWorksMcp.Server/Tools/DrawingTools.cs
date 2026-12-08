@@ -357,4 +357,15 @@ public sealed class DrawingTools(SwSession session)
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
         ResultJson.Serialize(await _svc.NoteMoveAsync(note, atMm, delete, view, doc, cancellationToken));
+
+    [McpServerTool(Name = "drw_balloons_arrange", Title = "Auto-arrange BOM balloons with zero crossing leaders", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Automatically arranges all BOM balloons in a drawing view into a clean perimeter halo outside the model, " +
+                 "respecting A3 margins and the title-block keep-out zone, and running 2-opt 2D segment uncrossing so ZERO balloon leaders cross.")]
+    public async Task<string> DrwBalloonsArrange(
+        [Description("View name holding the BOM balloons (drw_info lists views).")] string view,
+        [Description("Offset outside the model bounding box in sheet mm (default 14).")] double marginMm = 14.0,
+        [Description("Minimum center-to-center spacing between adjacent balloons in sheet mm (default 12).")] double spacingMm = 12.0,
+        [Description(DocDesc)] string? doc = null,
+        CancellationToken cancellationToken = default) =>
+        ResultJson.Serialize(await _svc.BalloonsArrangeAsync(view, marginMm, spacingMm, doc, cancellationToken));
 }
