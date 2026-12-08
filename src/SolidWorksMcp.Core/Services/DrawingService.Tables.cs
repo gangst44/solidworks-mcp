@@ -333,11 +333,13 @@ public sealed partial class DrawingService
         var drw = ctx.Drawing();
         var hit = FindView(ctx, drw, q.View, "view");
         var model = ModelOf(hit);
-        if (model.GetType() != (int)swDocumentTypes_e.swDocPART || !Tree.Walk(model).Any(f => f.GetTypeName2() == "WeldmentFeature"))
-            throw SwException.InvalidArgument($"View '{hit.Name}' does not show a weldment part.", "Cut-list tables list a weldment's members (weldment_member).");
+        if (model.GetType() != (int)swDocumentTypes_e.swDocPART ||
+            !Tree.Walk(model).Any(f => f.GetTypeName2() is "WeldmentFeature" or "CutListFolder"))
+            throw SwException.InvalidArgument($"View '{hit.Name}' does not show a weldment or multi-body cut-list part.", "Cut-list tables list a weldment's or multi-body sheet-metal part's cut-list items.");
         int items = Tree.Walk(model).Count(f => f.GetTypeName2() == "CutListFolder" && f.GetSpecificFeature2() is IBodyFolder bf && bf.GetBodyCount() > 0);
         var sheet = SheetOf(drw, hit);
         var sp = sheet.DrwProps();
+        bool useAnchor = at is null;
         var (x, y) = at ?? (sp.Length >= 7 ? (sp[5] * 1000 - 10, sp[6] * 1000 - 10) : (400, 280));
         string path = tpl ?? TableTemplate(ctx, swUserPreferenceStringValue_e.swFileLocationsWeldmentCutListTemplates, "cut list.sldwldtbt");
         // The configuration the table lists: the view's, else one of the model's (SOLIDWORKS' example names "Default<As Welded>").
@@ -349,7 +351,11 @@ public sealed partial class DrawingService
         d.ClearSelection2(true);
         foreach (var c in configs)
         {
-            wt = (object?)hit.View.InsertWeldmentTable(false, Units.M(x), Units.M(y), (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight, c, path);
+            if (useAnchor)
+            {
+                wt = (object?)hit.View.InsertWeldmentTable(true, 0, 0, (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_BottomRight, c, path);
+            }
+            wt ??= (object?)hit.View.InsertWeldmentTable(false, Units.M(x), Units.M(y), (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight, c, path);
             if (wt is not null)
             {
                 used = c;
@@ -363,7 +369,8 @@ public sealed partial class DrawingService
         var table = wt as ITableAnnotation ?? throw new SwException(ErrorCodes.Internal, "The cut-list table has no ITableAnnotation.");
         var (columns, rows) = ReadTable(table);
         var checks = new List<string>();
-        if (rows.Count == 0 || (items > 0 && rows.Count != items))
+        bool isolatedBody = Safe(() => hit.View.GetBodiesCount(), 0) > 0;
+        if (rows.Count == 0 || (!isolatedBody && items > 0 && rows.Count != items))
         {
             bool gone = Safe(() => table.GetAnnotation() is IAnnotation an && DeleteAnnotation(d, an), false);
             throw new SwException(ErrorCodes.VerifyFailed,

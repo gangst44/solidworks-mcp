@@ -121,12 +121,12 @@ public sealed partial class DrawingService
 
     // ================================================================== drw_view_move_scale
 
-    public Task<DrwViewResult> ViewMoveScaleAsync(string? view, double[]? centerMm, string? scale, double? angleDeg, bool? visible, bool delete, string? doc, CancellationToken ct = default)
+    public Task<DrwViewResult> ViewMoveScaleAsync(string? view, double[]? centerMm, string? scale, double? angleDeg, bool? visible, string[]? bodies, bool delete, string? doc, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(view))
             throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
-        if (!delete && centerMm is null && string.IsNullOrWhiteSpace(scale) && angleDeg is null && visible is null)
-            throw SwException.InvalidArgument("Provide at least one of 'centerMm' ([x,y] sheet mm), 'scale' (e.g. \"1:2\" or \"sheet\"), 'angleDeg' (e.g. 90), 'visible' (true/false), or delete=true.");
+        if (!delete && centerMm is null && string.IsNullOrWhiteSpace(scale) && angleDeg is null && visible is null && bodies is null)
+            throw SwException.InvalidArgument("Provide at least one of 'centerMm' ([x,y] sheet mm), 'scale' (e.g. \"1:2\" or \"sheet\"), 'angleDeg' (e.g. 90), 'visible' (true/false), 'bodies' (body names to isolate), or delete=true.");
         if (angleDeg is double ad && !double.IsFinite(ad))
             throw SwException.InvalidArgument("'angleDeg' must be a finite number in degrees.");
 
@@ -206,6 +206,35 @@ public sealed partial class DrawingService
             {
                 v.SetVisible(vis, true);
                 checks.Add(vis ? "view shown (visible=true)" : "view hidden (visible=false)");
+            }
+
+            if (bodies is not null)
+            {
+                if (bodies.Length == 0)
+                {
+                    v.Bodies = null;
+                    checks.Add("cleared body filter (showing all bodies)");
+                }
+                else
+                {
+                    var model = ModelOf(hit);
+                    if (model is not IPartDoc partDoc)
+                        throw SwException.InvalidArgument("'bodies' isolation only applies to multi-body part / weldment views.");
+                    var rawBodies = partDoc.GetBodies2((int)swBodyType_e.swSolidBody, false) as object[] ?? [];
+                    var allBodies = rawBodies.OfType<IBody2>().ToList();
+                    var matched = new List<object>();
+                    foreach (var wantName in bodies)
+                    {
+                        var found = allBodies.FirstOrDefault(b => string.Equals(b.Name, wantName.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (found is null)
+                            throw new SwException(ErrorCodes.EntityNotFound,
+                                $"No solid body named '{wantName}' in '{Path.GetFileName(model.GetPathName() ?? "")}'.",
+                                $"Available bodies: {string.Join(", ", allBodies.Select(b => b.Name).Take(25))}");
+                        matched.Add(found);
+                    }
+                    v.Bodies = matched.ToArray();
+                    checks.Add($"isolated {matched.Count} body(ies): {string.Join(", ", bodies)}");
+                }
             }
 
             d.EditRebuild3();
