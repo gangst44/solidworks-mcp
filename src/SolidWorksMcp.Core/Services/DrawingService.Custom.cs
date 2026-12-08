@@ -43,6 +43,7 @@ public sealed class DrwBalloonsArrangeResult : ToolResult
     public int Arranged { get; init; }
     public int Swaps { get; init; }
     public int RemainingCrossings { get; init; }
+    public int MagneticLines { get; init; }
     public required IReadOnlyList<DrwNoteItem> Balloons { get; init; }
     public IReadOnlyList<string>? Checks { get; init; }
 }
@@ -506,7 +507,7 @@ public sealed partial class DrawingService
 
     // ================================================================== drw_balloons_arrange
 
-    public Task<DrwBalloonsArrangeResult> BalloonsArrangeAsync(string? view, double marginMm, double spacingMm, string? doc, CancellationToken ct = default)
+    public Task<DrwBalloonsArrangeResult> BalloonsArrangeAsync(string? view, double marginMm, double spacingMm, bool magneticLines, string? doc, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(view))
             throw SwException.InvalidArgument("'view' must name a drawing view (drw_info lists them).");
@@ -553,53 +554,73 @@ public sealed partial class DrawingService
             double rightX = Math.Min(maxX, geo.X1 + marginMm);
             double botY = Math.Max(minY, geo.Y0 - marginMm);
             double topY = Math.Min(maxY, geo.Y1 + marginMm);
-            double cx = (geo.X0 + geo.X1) / 2.0, cy = (geo.Y0 + geo.Y1) / 2.0;
 
-            var counts = new int[4];
+            // Shortest-path side assignment: assign each balloon to the closest perimeter line (0=Left, 1=Right, 2=Bottom, 3=Top)
+            var sideTips = new List<(double X, double Y)>[4];
+            for (int s = 0; s < 4; s++) sideTips[s] = [];
             foreach (var b in balloons)
             {
-                double dx = (b.TipX - cx) / Math.Max(1.0, geo.W / 2.0);
-                double dy = (b.TipY - cy) / Math.Max(1.0, geo.H / 2.0);
-                int side = Math.Abs(dx) >= Math.Abs(dy) ? (dx < 0 ? 0 : 1) : (dy < 0 ? 2 : 3);
-                if (side == 3 && dy < 0.85) side = dx < 0 ? 0 : 1;
-                counts[side]++;
+                double dLeft = Math.Abs(b.TipX - leftX);
+                double dRight = Math.Abs(rightX - b.TipX);
+                // Effective distance to bottom accounts for title-block x-clamp (x <= 194)
+                double botClampX = IsKeepOut(b.TipX, botY) ? 194.0 : b.TipX;
+                double dBot = Math.Sqrt((b.TipX - botClampX) * (b.TipX - botClampX) + (b.TipY - botY) * (b.TipY - botY));
+                double dTop = Math.Abs(topY - b.TipY) + 12.0; // slight preference for Left/Right/Bottom over Top
+                int bestSide = 0;
+                double bestD = dLeft;
+                if (dRight < bestD) { bestD = dRight; bestSide = 1; }
+                if (dBot < bestD) { bestD = dBot; bestSide = 2; }
+                if (dTop < bestD) { bestSide = 3; }
+                sideTips[bestSide].Add((b.TipX, b.TipY));
             }
 
-            var slots = new List<(double X, double Y)>(balloons.Count);
-            void AddVerticalSlots(double x, int count, double yLo, double yHi)
+            // Build compact evenly-spaced slots centered around each side's actual balloon tips (avoiding long diagonal leaders)
+            var slots = new List<(double X, double Y, int Side, int SideIdx, int SideCount)>(balloons.Count);
+            void AddVerticalSlots(int side, double x, List<(double X, double Y)> tips)
             {
+                int count = tips.Count;
                 if (count <= 0) return;
-                if (IsKeepOut(x, yLo)) yLo = Math.Max(yLo, 84.0);
-                double span = Math.Max(spacingMm * Math.Max(0, count - 1), yHi - yLo);
-                double mid = (yLo + yHi) / 2.0;
+                double tMin = tips.Min(p => p.Y), tMax = tips.Max(p => p.Y);
+                double needSpan = spacingMm * Math.Max(0, count - 1);
+                double span = Math.Max(needSpan, Math.Min(tMax - tMin + 8.0, Math.Max(needSpan, (geo.Y1 - geo.Y0) * 0.85)));
+                double mid = (tMin + tMax) / 2.0;
                 double lo = Math.Max(minY, mid - span / 2.0);
                 double hi = Math.Min(maxY, lo + span);
-                if (IsKeepOut(x, lo)) { lo = 84.0; hi = Math.Min(maxY, Math.Max(hi, lo + spacingMm * Math.Max(0, count - 1))); }
+                if (hi - lo < needSpan) lo = Math.Max(minY, hi - needSpan);
+                if (IsKeepOut(x, lo))
+                {
+                    lo = 84.0;
+                    hi = Math.Min(maxY, Math.Max(hi, lo + needSpan));
+                }
                 for (int i = 0; i < count; i++)
                 {
-                    double y = count == 1 ? (lo + hi) / 2.0 : hi - i * (hi - lo) / (count - 1);
-                    slots.Add((x, y));
+                    double y = count == 1 ? Math.Clamp(mid, lo, hi) : hi - i * (hi - lo) / (count - 1);
+                    slots.Add((x, y, side, i, count));
                 }
             }
-            void AddHorizontalSlots(double y, int count, double xLo, double xHi)
+            void AddHorizontalSlots(int side, double y, List<(double X, double Y)> tips)
             {
+                int count = tips.Count;
                 if (count <= 0) return;
-                if (IsKeepOut(xHi, y)) xHi = Math.Min(xHi, 194.0);
-                double span = Math.Max(spacingMm * Math.Max(0, count - 1), xHi - xLo);
-                double mid = (xLo + xHi) / 2.0;
-                double hi = Math.Min(IsKeepOut(maxX, y) ? 194.0 : maxX, mid + span / 2.0);
+                double tMin = tips.Min(p => p.X), tMax = tips.Max(p => p.X);
+                double needSpan = spacingMm * Math.Max(0, count - 1);
+                double xLimitHi = IsKeepOut(maxX, y) ? 194.0 : maxX;
+                double span = Math.Max(needSpan, Math.Min(tMax - tMin + 8.0, xLimitHi - minX));
+                double mid = (tMin + tMax) / 2.0;
+                double hi = Math.Min(xLimitHi, mid + span / 2.0);
                 double lo = Math.Max(minX, hi - span);
+                if (hi - lo < needSpan) hi = Math.Min(xLimitHi, lo + needSpan);
                 for (int i = 0; i < count; i++)
                 {
-                    double x = count == 1 ? (lo + hi) / 2.0 : lo + i * (hi - lo) / (count - 1);
-                    slots.Add((x, y));
+                    double x = count == 1 ? Math.Clamp(mid, lo, hi) : lo + i * (hi - lo) / (count - 1);
+                    slots.Add((x, y, side, i, count));
                 }
             }
 
-            AddVerticalSlots(leftX, counts[0], geo.Y0, geo.Y1);
-            AddVerticalSlots(rightX, counts[1], geo.Y0, geo.Y1);
-            AddHorizontalSlots(botY, counts[2], geo.X0, geo.X1);
-            AddHorizontalSlots(topY, counts[3], geo.X0, geo.X1);
+            AddVerticalSlots(0, leftX, sideTips[0]);
+            AddVerticalSlots(1, rightX, sideTips[1]);
+            AddHorizontalSlots(2, botY, sideTips[2]);
+            AddHorizontalSlots(3, topY, sideTips[3]);
 
             int nBal = balloons.Count;
             var assign = Enumerable.Range(0, nBal).ToArray();
@@ -648,10 +669,14 @@ public sealed partial class DrawingService
                         remainingCross++;
 
             var resultItems = new List<DrwNoteItem>(nBal);
+            var sideGroups = new List<(INote Note, double X, double Y, int Idx)>[4];
+            for (int s = 0; s < 4; s++) sideGroups[s] = [];
+
             for (int i = 0; i < nBal; i++)
             {
                 var slot = slots[assign[i]];
                 balloons[i].Ann.SetPosition2(slot.X / 1000.0, slot.Y / 1000.0, 0);
+                sideGroups[slot.Side].Add((balloons[i].Note, slot.X, slot.Y, slot.SideIdx));
                 resultItems.Add(new DrwNoteItem(
                     balloons[i].Name,
                     balloons[i].Text,
@@ -659,6 +684,38 @@ public sealed partial class DrawingService
                     false,
                     [Math.Round(balloons[i].TipX, 2), Math.Round(balloons[i].TipY, 2)]));
             }
+
+            // Optionally insert native SOLIDWORKS Magnetic Lines along each side with >= 2 balloons and snap balloons onto them
+            int magCreated = 0;
+            if (magneticLines && (object?)ctx.App.GetMathUtility() is IMathUtility math)
+            {
+                for (int s = 0; s < 4; s++)
+                {
+                    var grp = sideGroups[s];
+                    if (grp.Count < 2) continue;
+                    grp.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+                    var first = grp[0];
+                    var last = grp[^1];
+                    try
+                    {
+                        var mp0 = (MathPoint)(object)math.CreatePoint(new double[] { first.X / 1000.0, first.Y / 1000.0, 0.0 });
+                        var mp1 = (MathPoint)(object)math.CreatePoint(new double[] { last.X / 1000.0, last.Y / 1000.0, 0.0 });
+                        var ml = sheet.InsertMagneticLine(mp0, mp1);
+                        if (ml is not null)
+                        {
+                            ml.EqualSpacing = true;
+                            for (int k = 0; k < grp.Count; k++)
+                            {
+                                double loc = grp.Count == 1 ? 0.5 : (double)k / (grp.Count - 1);
+                                try { ml.AddNote((Note)grp[k].Note, loc); } catch { /* ignore */ }
+                            }
+                            magCreated++;
+                        }
+                    }
+                    catch { /* ignore */ }
+                }
+            }
+
             d.GraphicsRedraw2();
 
             return new DrwBalloonsArrangeResult
@@ -668,8 +725,9 @@ public sealed partial class DrawingService
                 Arranged = nBal,
                 Swaps = totalSwaps,
                 RemainingCrossings = remainingCross,
+                MagneticLines = magCreated,
                 Balloons = resultItems,
-                Checks = [$"arranged {nBal} BOM balloon(s) around '{hit.Name}' ({totalSwaps} 2-opt swap(s), {remainingCross} crossing(s))"],
+                Checks = [$"arranged {nBal} BOM balloon(s) around '{hit.Name}' ({totalSwaps} 2-opt swap(s), {remainingCross} crossing(s), {magCreated} magnetic line(s))"],
             };
         }, RunOptions.Write(doc), ct);
     }

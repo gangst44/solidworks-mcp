@@ -358,14 +358,16 @@ public sealed class DrawingTools(SwSession session)
         CancellationToken cancellationToken = default) =>
         ResultJson.Serialize(await _svc.NoteMoveAsync(note, atMm, delete, view, doc, cancellationToken));
 
-    [McpServerTool(Name = "drw_balloons_arrange", Title = "Auto-arrange BOM balloons with zero crossing leaders", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Automatically arranges all BOM balloons in a drawing view into a clean perimeter halo outside the model, " +
-                 "respecting A3 margins and the title-block keep-out zone, and running 2-opt 2D segment uncrossing so ZERO balloon leaders cross.")]
+    [McpServerTool(Name = "drw_balloons_arrange", Title = "Auto-arrange BOM balloons with zero crossing leaders and magnetic lines", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Automatically arranges all BOM balloons in a drawing view into a clean shortest-path perimeter halo outside the model, " +
+                 "respecting A3 margins and the title-block keep-out zone, running 2-opt 2D segment uncrossing so ZERO balloon leaders cross, " +
+                 "and optionally snapping each side onto native SOLIDWORKS Magnetic Lines.")]
     public async Task<string> DrwBalloonsArrange(
         [Description("View name holding the BOM balloons (drw_info lists views).")] string view,
         [Description("Offset outside the model bounding box in sheet mm (default 14).")] double marginMm = 14.0,
         [Description("Minimum center-to-center spacing between adjacent balloons in sheet mm (default 12).")] double spacingMm = 12.0,
+        [Description("Insert native SOLIDWORKS Magnetic Lines along each balloon row/column and attach balloons (default true).")] bool magneticLines = true,
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
-        ResultJson.Serialize(await _svc.BalloonsArrangeAsync(view, marginMm, spacingMm, doc, cancellationToken));
+        ResultJson.Serialize(await _svc.BalloonsArrangeAsync(view, marginMm, spacingMm, magneticLines, doc, cancellationToken));
 }
