@@ -408,13 +408,8 @@ public sealed partial class DrawingService
                 bool isBend = false;
                 try { isBend = n.IsBendLineNote; } catch { /* ignore */ }
                 double[]? leaderTipMm = null;
-                try
-                {
-                    // INote.GetLeaderAtIndex returns points from balloon/text end to arrowhead tip -> last (x,y,z) is the arrow attachment!
-                    if (n.GetLeaderCount() > 0 && ComArgs.Doubles((object?)n.GetLeaderAtIndex(0)) is { Length: >= 3 } lp)
-                        leaderTipMm = [Math.Round(lp[^3] * 1000, 3), Math.Round(lp[^2] * 1000, 3)];
-                }
-                catch { /* ignore */ }
+                if (TryGetBalloonTipMm(n, n.DrwAnnotation(), out double ltx, out double lty))
+                    leaderTipMm = [Math.Round(ltx, 3), Math.Round(lty, 3)];
                 items.Add(new DrwNoteItem(name, text, atMm, isBend, leaderTipMm));
             }
             return new DrwNoteListResult { Doc = ctx.Title(d), Scope = scope, Notes = items };
@@ -539,18 +534,7 @@ public sealed partial class DrawingService
                 var ann = n.DrwAnnotation();
                 if (ann is null) continue;
                 double tx = 0, ty = 0;
-                bool hasTip = false;
-                try
-                {
-                    // INote.GetLeaderAtIndex returns points from balloon end to arrowhead tip -> last (x,y,z) is the arrow attachment!
-                    if (n.GetLeaderCount() > 0 && ComArgs.Doubles((object?)n.GetLeaderAtIndex(0)) is { Length: >= 3 } lp)
-                    {
-                        tx = lp[^3] * 1000.0;
-                        ty = lp[^2] * 1000.0;
-                        hasTip = true;
-                    }
-                }
-                catch { /* ignore */ }
+                bool hasTip = TryGetBalloonTipMm(n, ann, out tx, out ty);
                 if (!hasTip)
                 {
                     var pos = ann.DrwPosition();
@@ -688,5 +672,56 @@ public sealed partial class DrawingService
                 Checks = [$"arranged {nBal} BOM balloon(s) around '{hit.Name}' ({totalSwaps} 2-opt swap(s), {remainingCross} crossing(s))"],
             };
         }, RunOptions.Write(doc), ct);
+    }
+
+    /// <summary>Returns the true arrowhead attachment point [x, y] in sheet mm for a note/balloon with a leader.</summary>
+    private static bool TryGetBalloonTipMm(INote n, IAnnotation? ann, out double txMm, out double tyMm)
+    {
+        txMm = 0;
+        tyMm = 0;
+        double bx = 0, by = 0;
+        bool hasBalPos = false;
+        if (ann?.DrwPosition() is { Length: >= 2 } bp)
+        {
+            bx = bp[0] * 1000.0;
+            by = bp[1] * 1000.0;
+            hasBalPos = true;
+        }
+        // 1) IAnnotation.GetLeaderPointsAtIndex(0) returns full leader polyline [x0,y0,z0, ..., xn,yn,zn];
+        //    the endpoint furthest from the balloon circle center is guaranteed to be the arrowhead attachment point.
+        if (ann is not null)
+        {
+            try
+            {
+                if (ann.GetLeaderCount() > 0 && ComArgs.Doubles((object?)ann.GetLeaderPointsAtIndex(0)) is { Length: >= 6 } pts)
+                {
+                    double x0 = pts[0] * 1000.0, y0 = pts[1] * 1000.0;
+                    double xn = pts[^3] * 1000.0, yn = pts[^2] * 1000.0;
+                    if (!hasBalPos)
+                    {
+                        txMm = xn; tyMm = yn;
+                        return true;
+                    }
+                    double d0 = (x0 - bx) * (x0 - bx) + (y0 - by) * (y0 - by);
+                    double dn = (xn - bx) * (xn - bx) + (yn - by) * (yn - by);
+                    if (dn >= d0) { txMm = xn; tyMm = yn; }
+                    else { txMm = x0; tyMm = y0; }
+                    return true;
+                }
+            }
+            catch { /* ignore */ }
+        }
+        // 2) Fallback: INote.GetAttachPos()
+        try
+        {
+            if (ComArgs.Doubles((object?)n.GetAttachPos()) is { Length: >= 2 } ap)
+            {
+                txMm = ap[0] * 1000.0;
+                tyMm = ap[1] * 1000.0;
+                return true;
+            }
+        }
+        catch { /* ignore */ }
+        return false;
     }
 }
