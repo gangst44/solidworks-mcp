@@ -23,6 +23,8 @@ public sealed record DrwTableRequest
     /// <summary>revision: one description per new revision (A, B, … follow the existing ones).</summary>
     public IReadOnlyList<string>? Revisions { get; init; }
     public string? Template { get; init; }
+    /// <summary>cut_list: optional item number (e.g. "7") to keep visible while hiding all other rows.</summary>
+    public string? ItemNo { get; init; }
 }
 
 public sealed class DrwTableResult : ToolResult
@@ -376,6 +378,25 @@ public sealed partial class DrawingService
             throw new SwException(ErrorCodes.VerifyFailed,
                 $"The cut-list table has {rows.Count} row(s), but the part's cut list has {items} item(s); the table was {(gone ? "" : "not ")}removed.",
                 "Update the part's cut list (open it: Cut list > Update), then retry.");
+        }
+        if (!string.IsNullOrWhiteSpace(q.ItemNo))
+        {
+            string wantItem = q.ItemNo.Trim();
+            int totalR = table.RowCount;
+            int hdrs = Math.Max(0, table.GetHeaderCount());
+            bool hdrAtBot = table.GetHeaderStyle() == (int)swTableHeaderPosition_e.swTableHeader_Bottom;
+            var dataIdx = hdrAtBot ? Enumerable.Range(0, Math.Max(0, totalR - hdrs)) : Enumerable.Range(hdrs, Math.Max(0, totalR - hdrs));
+            int hiddenCount = 0;
+            foreach (int r in dataIdx)
+            {
+                string cell0 = (table.DisplayedText[r, 0] ?? "").Trim();
+                if (!string.Equals(cell0, wantItem, StringComparison.OrdinalIgnoreCase))
+                {
+                    table.set_RowHidden(r, true);
+                    hiddenCount++;
+                }
+            }
+            checks.Add($"filtered cut-list table to item '{wantItem}' (hid {hiddenCount} other row(s))");
         }
         checks.Add($"{rows.Count} row(s), one per cut-list item of '{Path.GetFileName(DocumentRegistry_SafePath(model))}'" +
                    (string.IsNullOrEmpty(used) ? "" : $" (configuration {used})"));

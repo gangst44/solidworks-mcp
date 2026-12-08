@@ -257,11 +257,12 @@ public sealed class DrawingTools(SwSession session)
         [Description("revision: one description per new revision, e.g. [\"First release\"].")] string[]? revisions = null,
         [Description("Table corner [x,y] sheet mm (hole: top-left, default below the view; revision, cut_list: top-right, default the sheet's).")] double[]? atMm = null,
         [Description("Template (.sldholtbt / .sldrevtbt / .sldwldtbt); default: SOLIDWORKS' standard one.")] string? template = null,
+        [Description("cut_list only: optional item number (e.g. \"7\") to keep visible while hiding all other rows (for single-body weldment/sheet-metal detail sheets).")] string? itemNo = null,
         [Description(DocDesc)] string? doc = null,
         CancellationToken cancellationToken = default) =>
         Output.Json(_svc.TableAddAsync(new DrwTableRequest
         {
-            Doc = doc, Kind = kind, View = view, Origin = origin, Face = face, Revisions = revisions, AtMm = atMm, Template = template,
+            Doc = doc, Kind = kind, View = view, Origin = origin, Face = face, Revisions = revisions, AtMm = atMm, Template = template, ItemNo = itemNo,
         }, cancellationToken), progress, "drw_table_add");
 
     [McpServerTool(Name = "drw_bom_add", Title = "Bill of materials", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
