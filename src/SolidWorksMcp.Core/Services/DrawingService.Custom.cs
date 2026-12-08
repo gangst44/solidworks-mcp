@@ -410,8 +410,9 @@ public sealed partial class DrawingService
                 double[]? leaderTipMm = null;
                 try
                 {
-                    if (n.GetLeaderCount() > 0 && ComArgs.Doubles((object?)n.GetLeaderAtIndex(0)) is { Length: >= 2 } lp)
-                        leaderTipMm = [Math.Round(lp[0] * 1000, 3), Math.Round(lp[1] * 1000, 3)];
+                    // INote.GetLeaderAtIndex returns points from balloon/text end to arrowhead tip -> last (x,y,z) is the arrow attachment!
+                    if (n.GetLeaderCount() > 0 && ComArgs.Doubles((object?)n.GetLeaderAtIndex(0)) is { Length: >= 3 } lp)
+                        leaderTipMm = [Math.Round(lp[^3] * 1000, 3), Math.Round(lp[^2] * 1000, 3)];
                 }
                 catch { /* ignore */ }
                 items.Add(new DrwNoteItem(name, text, atMm, isBend, leaderTipMm));
@@ -541,10 +542,11 @@ public sealed partial class DrawingService
                 bool hasTip = false;
                 try
                 {
-                    if (n.GetLeaderCount() > 0 && ComArgs.Doubles((object?)n.GetLeaderAtIndex(0)) is { Length: >= 2 } lp)
+                    // INote.GetLeaderAtIndex returns points from balloon end to arrowhead tip -> last (x,y,z) is the arrow attachment!
+                    if (n.GetLeaderCount() > 0 && ComArgs.Doubles((object?)n.GetLeaderAtIndex(0)) is { Length: >= 3 } lp)
                     {
-                        tx = lp[0] * 1000.0;
-                        ty = lp[1] * 1000.0;
+                        tx = lp[^3] * 1000.0;
+                        ty = lp[^2] * 1000.0;
                         hasTip = true;
                     }
                 }
